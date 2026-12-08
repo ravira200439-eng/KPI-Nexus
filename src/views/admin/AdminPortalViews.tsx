@@ -422,7 +422,11 @@ export function UserManagementView() {
       setErrorMsg('Please assign at least one department for this role.');
       return;
     }
-    const cleanEmployees = canonicalizeEmployees(selectedEmployees);
+    const pendingCustom = customEmployeeInput.trim().slice(0, 100);
+    const mergedEmployees = pendingCustom
+      ? [...selectedEmployees, pendingCustom]
+      : selectedEmployees;
+    const cleanEmployees = canonicalizeEmployees(mergedEmployees);
     if (role === 'dept_employee_scoped' && cleanEmployees.length === 0) {
       setErrorMsg(
         'Please select at least one relevant employee whose KPIs this user is allowed to view and edit.'
