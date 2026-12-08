@@ -598,11 +598,13 @@ export async function createKpiRecord(
         ? Math.round(input.reportingQuarter)
         : Math.ceil(Math.max(1, monthInt) / 3);
 
+  const cleanDeptId = sanitizeId(input.departmentId);
+
   try {
     await setDoc(newRef, {
       id: newRef.id,
-      departmentId: sanitizeId(input.departmentId),
-      departmentName: clampStr(input.departmentName, 120),
+      departmentId: cleanDeptId,
+      departmentName: clampStr(input.departmentName || 'Department', 120),
       definitionId: clampStr(input.definitionId || 'custom', 64),
       kpiTitle: clampStr(input.kpiTitle, 160),
       kpiDescription: clampStr(input.kpiDescription, 800),
@@ -631,16 +633,24 @@ export async function createKpiRecord(
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `kpi_records/${newRef.id}`);
+  }
 
+  try {
     await logActivity(actor, {
-      departmentId: input.departmentId,
-      departmentName: input.departmentName,
+      departmentId: cleanDeptId,
+      departmentName: input.departmentName || 'Department',
       action: 'Submitted KPI Record',
       targetCollection: 'kpi_records',
       targetId: newRef.id,
       details: `${input.kpiTitle}: ${achievementPct}% (${status})`,
     });
+  } catch (err) {
+    console.warn('Non-fatal activity log error after KPI creation:', err);
+  }
 
+  try {
     await createNotification(actor, {
       type: status === 'Not Achieved' ? 'critical_kpi' : 'submission',
       title:
@@ -648,15 +658,15 @@ export async function createKpiRecord(
           ? `Not Achieved KPI Alert: ${input.kpiTitle}`
           : `New KPI Submitted: ${input.departmentName}`,
       message: `${input.departmentName} submitted "${input.kpiTitle}" with ${achievementPct}% achievement (${status}).`,
-      departmentId: input.departmentId,
-      departmentName: input.departmentName,
+      departmentId: cleanDeptId,
+      departmentName: input.departmentName || 'Department',
       recordId: newRef.id,
     });
-
-    return newRef.id;
-  } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, `kpi_records/${newRef.id}`);
+  } catch (err) {
+    console.warn('Non-fatal notification error after KPI creation:', err);
   }
+
+  return newRef.id;
 }
 
 export async function updateKpiRecord(
@@ -681,6 +691,7 @@ export async function updateKpiRecord(
       : input.reportingPeriod === 'Quarterly'
         ? Math.round(input.reportingQuarter)
         : Math.ceil(Math.max(1, monthInt) / 3);
+  const cleanDeptId = sanitizeId(input.departmentId);
 
   try {
     await updateDoc(doc(db, 'kpi_records', recordId), {
@@ -711,16 +722,24 @@ export async function updateKpiRecord(
       submissionDate: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `kpi_records/${recordId}`);
+  }
 
+  try {
     await logActivity(actor, {
-      departmentId: input.departmentId,
-      departmentName: input.departmentName,
+      departmentId: cleanDeptId,
+      departmentName: input.departmentName || 'Department',
       action: 'Updated KPI Record',
       targetCollection: 'kpi_records',
       targetId: recordId,
       details: `Updated "${input.kpiTitle}" to ${achievementPct}% (${status})`,
     });
+  } catch (err) {
+    console.warn('Non-fatal activity log error after KPI update:', err);
+  }
 
+  try {
     await createNotification(actor, {
       type: status === 'Not Achieved' ? 'critical_kpi' : 'update',
       title:
@@ -728,12 +747,12 @@ export async function updateKpiRecord(
           ? `Not Achieved KPI Alert: ${input.kpiTitle}`
           : `KPI Record Updated: ${input.departmentName}`,
       message: `${actor.displayName || actor.email} updated "${input.kpiTitle}" (${achievementPct}% · ${status}).`,
-      departmentId: input.departmentId,
-      departmentName: input.departmentName,
+      departmentId: cleanDeptId,
+      departmentName: input.departmentName || 'Department',
       recordId,
     });
-  } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, `kpi_records/${recordId}`);
+  } catch (err) {
+    console.warn('Non-fatal notification error after KPI update:', err);
   }
 }
 

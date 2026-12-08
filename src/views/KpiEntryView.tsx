@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { CheckCircle2, Lock, Target } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useData } from '../context/DataContext';
@@ -9,7 +9,7 @@ import {
   MONTH_NAMES,
   QUARTER_NAMES,
 } from '../lib/kpiMath';
-import type { KpiRecord, ReportingPeriodType } from '../types/kpi';
+import type { KpiDefinition, KpiRecord, ReportingPeriodType } from '../types/kpi';
 
 interface KpiEntryViewProps {
   preselectedDepartmentId?: string;
@@ -43,6 +43,15 @@ export function KpiEntryView({
       .filter(Boolean);
   }, [isDeptEmployeeEditor, isDeptEmployeeScoped, permission]);
 
+  const editableEmployeesLowerMap = useMemo(() => {
+    const map = new Map<string, string>();
+    editableEmployees.forEach((name) => {
+      const key = name.toLowerCase();
+      if (!map.has(key)) map.set(key, name);
+    });
+    return map;
+  }, [editableEmployees]);
+
   const editableDepartments = useMemo(() => {
     if (isSuperAdmin) return activeDepartments;
     const ids = permission?.departmentIds || [];
@@ -74,10 +83,22 @@ export function KpiEntryView({
 
   // Map of definitionId -> { pct: string, remarks: string }
   const [formDataMap, setFormDataMap] = useState<Record<string, { pct: string; remarks: string }>>({});
+  const dirtyDefIdsRef = useRef<Set<string>>(new Set());
+  const [dirtyCountVersion, setDirtyCountVersion] = useState(0);
+  const submittingRef = useRef(false);
+  const finishTimerRef = useRef<number | null>(null);
 
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (finishTimerRef.current !== null) {
+        window.clearTimeout(finishTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (editingRecord) {
@@ -105,12 +126,24 @@ export function KpiEntryView({
   const deptDefinitions = useMemo(() => {
     const base = definitions.filter((d) => d.departmentId === departmentId && d.isActive);
     if (isDeptEmployeeScoped || (isDeptEmployeeEditor && editableEmployees.length > 0)) {
-      return base.filter(
-        (d) => d.isEmployeeSpecific && d.employeeName && editableEmployees.includes(d.employeeName.trim())
-      );
+      return base.filter((d) => {
+        if (!d.isEmployeeSpecific || !d.employeeName) return false;
+        const trimmed = d.employeeName.trim();
+        return (
+          editableEmployees.includes(trimmed) ||
+          editableEmployeesLowerMap.has(trimmed.toLowerCase())
+        );
+      });
     }
     return base;
-  }, [definitions, departmentId, isDeptEmployeeEditor, isDeptEmployeeScoped, editableEmployees]);
+  }, [
+    definitions,
+    departmentId,
+    isDeptEmployeeEditor,
+    isDeptEmployeeScoped,
+    editableEmployees,
+    editableEmployeesLowerMap,
+  ]);
 
   const departmentEmployees = useMemo(() => {
     const map = new Map<string, number>();
@@ -130,22 +163,23 @@ export function KpiEntryView({
     [deptDefinitions]
   );
 
-  // Reset scope if department changes and previously selected employee doesn't exist in new department
+  // Reset scope if department changes or single assigned employee is available
   useEffect(() => {
+    const isRestrictedEmployeeRole = isDeptEmployeeScoped || editableEmployees.length > 0;
     if (selectedScope.startsWith('emp:')) {
       const empName = selectedScope.slice(4);
       const exists = departmentEmployees.some((e) => e.name === empName);
       if (!exists) {
         setSelectedScope(
-          editableEmployees.length === 1 && departmentEmployees.length === 1
+          isRestrictedEmployeeRole && departmentEmployees.length === 1
             ? `emp:${departmentEmployees[0].name}`
             : 'all'
         );
       }
-    } else if (editableEmployees.length === 1 && departmentEmployees.length === 1) {
+    } else if (isRestrictedEmployeeRole && departmentEmployees.length === 1) {
       setSelectedScope(`emp:${departmentEmployees[0].name}`);
     }
-  }, [departmentId, departmentEmployees, selectedScope, editableEmployees]);
+  }, [departmentId, departmentEmployees, selectedScope, editableEmployees, isDeptEmployeeScoped]);
 
   const visibleDefinitions = useMemo(() => {
     if (selectedScope === 'all') return deptDefinitions;
@@ -175,7 +209,23 @@ export function KpiEntryView({
     return { monthInt, quarterInt, yearInt };
   }, [reportingPeriod, reportingMonth, reportingQuarter, reportingYear]);
 
+  // Clear dirty input markers when switching department or reporting period context
+  useEffect(() => {
+    dirtyDefIdsRef.current = new Set();
+    setDirtyCountVersion((v) => v + 1);
+  }, [
+    departmentId,
+    reportingPeriod,
+    normalizedPeriodKeys.monthInt,
+    normalizedPeriodKeys.quarterInt,
+    normalizedPeriodKeys.yearInt,
+    editingRecord,
+  ]);
+
   const existingRecordsByDefId = useMemo(() => {
+    const defById = new Map<string, KpiDefinition>();
+    deptDefinitions.forEach((d) => defById.set(d.id, d));
+
     const map = new Map<string, KpiRecord>();
     records.forEach((r) => {
       if (
@@ -186,35 +236,78 @@ export function KpiEntryView({
         r.reportingYear === normalizedPeriodKeys.yearInt &&
         r.definitionId
       ) {
+        const def = defById.get(r.definitionId);
+        if (!def) return;
+
+        // For employee-specific KPIs, ensure the existing record belongs to the same employee
+        // and satisfies Firestore rule permissions before treating it as updatable.
+        if (def.isEmployeeSpecific) {
+          const defEmp = (def.employeeName || '').trim().toLowerCase();
+          const recEmp = (r.employeeName || '').trim().toLowerCase();
+          if (!r.isEmployeeSpecific || recEmp !== defEmp) {
+            return;
+          }
+          if (
+            !isSuperAdmin &&
+            (isDeptEmployeeScoped || (isDeptEmployeeEditor && editableEmployees.length > 0)) &&
+            !editableEmployees.includes(r.employeeName || '')
+          ) {
+            return;
+          }
+        }
+
         if (!map.has(r.definitionId)) {
           map.set(r.definitionId, r);
         }
       }
     });
     return map;
-  }, [records, departmentId, reportingPeriod, normalizedPeriodKeys]);
+  }, [
+    records,
+    deptDefinitions,
+    departmentId,
+    reportingPeriod,
+    normalizedPeriodKeys,
+    isSuperAdmin,
+    isDeptEmployeeScoped,
+    isDeptEmployeeEditor,
+    editableEmployees,
+  ]);
 
-  // Initialize form inputs when deptDefinitions or selected period's existing records change
+  // Sync form inputs without overwriting in-flight edits or user-modified fields
   useEffect(() => {
-    const map: Record<string, { pct: string; remarks: string }> = {};
-    deptDefinitions.forEach((def) => {
-      if (editingRecord && editingRecord.definitionId === def.id) {
-        map[def.id] = {
-          pct: String(editingRecord.achievementPct),
-          remarks: editingRecord.remarks || '',
-        };
-      } else {
-        const existing = existingRecordsByDefId.get(def.id);
-        map[def.id] = existing
-          ? {
-              pct: String(existing.achievementPct),
-              remarks: existing.remarks || '',
-            }
-          : { pct: '100', remarks: '' };
-      }
+    if (submittingRef.current) return;
+    setFormDataMap((prev) => {
+      const map: Record<string, { pct: string; remarks: string }> = {};
+      deptDefinitions.forEach((def) => {
+        if (dirtyDefIdsRef.current.has(def.id) && prev[def.id]) {
+          map[def.id] = prev[def.id];
+          return;
+        }
+        if (editingRecord && editingRecord.definitionId === def.id) {
+          map[def.id] = {
+            pct: String(editingRecord.achievementPct),
+            remarks: editingRecord.remarks || '',
+          };
+        } else {
+          const existing = existingRecordsByDefId.get(def.id);
+          map[def.id] = existing
+            ? {
+                pct: String(existing.achievementPct),
+                remarks: existing.remarks || '',
+              }
+            : { pct: '100', remarks: '' };
+        }
+      });
+      return map;
     });
-    setFormDataMap(map);
   }, [deptDefinitions, existingRecordsByDefId, editingRecord]);
+
+  const hiddenDirtyDefs = useMemo(() => {
+    void dirtyCountVersion;
+    const visibleIds = new Set(visibleDefinitions.map((d) => d.id));
+    return deptDefinitions.filter((d) => dirtyDefIdsRef.current.has(d.id) && !visibleIds.has(d.id));
+  }, [deptDefinitions, visibleDefinitions, dirtyCountVersion]);
 
   const isPeriodLocked = useMemo(() => {
     return reportingPeriods.some(
@@ -231,6 +324,8 @@ export function KpiEntryView({
   }, [reportingPeriods, reportingPeriod, reportingYear, reportingMonth, reportingQuarter]);
 
   const handleInputChange = (defId: string, field: 'pct' | 'remarks', val: string) => {
+    dirtyDefIdsRef.current.add(defId);
+    setDirtyCountVersion((v) => v + 1);
     setFormDataMap((prev) => ({
       ...prev,
       [defId]: {
@@ -240,8 +335,7 @@ export function KpiEntryView({
     }));
   };
 
-  const handleSubmitAll = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const submitDefinitionsList = async (defsToSubmit: KpiDefinition[], scopeDesc: string) => {
     setErrorMsg(null);
     setSuccessMsg(null);
 
@@ -254,13 +348,28 @@ export function KpiEntryView({
       setErrorMsg('This reporting period has been locked by an Administrator.');
       return;
     }
-    if (visibleDefinitions.length === 0) {
+    if (defsToSubmit.length === 0) {
       setErrorMsg(
         deptDefinitions.length === 0
           ? 'No master KPIs have been configured for this department by Administration. Please configure them in Admin Portal -> KPI Configuration.'
           : 'No KPIs match the selected employee or scope filter.'
       );
       return;
+    }
+
+    // Validate all entries before starting writes
+    for (const def of defsToSubmit) {
+      const entry = formDataMap[def.id];
+      const rawPct = entry?.pct ?? '100';
+      const pctNum = rawPct.trim() === '' ? Number.NaN : Number(rawPct);
+      if (Number.isNaN(pctNum) || pctNum < 0) {
+        setErrorMsg(
+          `Invalid percentage for KPI "${def.title}"${
+            def.isEmployeeSpecific && def.employeeName ? ` (${def.employeeName})` : ''
+          }.`
+        );
+        return;
+      }
     }
 
     const deptObj = editableDepartments.find((d) => d.id === departmentId);
@@ -270,20 +379,34 @@ export function KpiEntryView({
       displayName: user.displayName || user.email || 'User',
     };
 
+    if (finishTimerRef.current !== null) {
+      window.clearTimeout(finishTimerRef.current);
+      finishTimerRef.current = null;
+    }
+
+    submittingRef.current = true;
     setSubmitting(true);
     try {
       let createdCount = 0;
       let updatedCount = 0;
+      const succeededIds: string[] = [];
+      const failures: { label: string; reason: string }[] = [];
 
-      for (const def of visibleDefinitions) {
+      const saveSingleDef = async (def: KpiDefinition) => {
         const entry = formDataMap[def.id];
-        const pctNum = Number(entry?.pct ?? '100');
-        if (Number.isNaN(pctNum) || pctNum < 0) {
-          throw new Error(`Invalid percentage for KPI "${def.title}".`);
-        }
+        const pctNum = Number((entry?.pct ?? '100').trim() || '100');
 
-        const targetValue = 100;
-        const actualValue = pctNum;
+        let resolvedEmployeeName = (def.employeeName || '').trim();
+        if (
+          def.isEmployeeSpecific &&
+          !isSuperAdmin &&
+          (isDeptEmployeeScoped || (isDeptEmployeeEditor && editableEmployees.length > 0))
+        ) {
+          const canonical = editableEmployeesLowerMap.get(resolvedEmployeeName.toLowerCase());
+          if (canonical) {
+            resolvedEmployeeName = canonical;
+          }
+        }
 
         const payload = {
           departmentId,
@@ -300,19 +423,27 @@ export function KpiEntryView({
           measurementType: 'percentage' as const,
           calculationMethod: 'higher_is_better' as const,
           unit: '%',
-          targetValue,
-          actualValue,
+          targetValue: 100,
+          actualValue: pctNum,
           remarks: (entry?.remarks || '').trim(),
           evidenceUrl: '',
           evidenceName: '',
           isEmployeeSpecific: Boolean(def.isEmployeeSpecific),
-          employeeName: def.employeeName || '',
+          employeeName: def.isEmployeeSpecific ? resolvedEmployeeName : '',
         };
 
+        const matchedEditingRecord =
+          editingRecord &&
+          editingRecord.definitionId === def.id &&
+          (!def.isEmployeeSpecific ||
+            (editingRecord.isEmployeeSpecific &&
+              (editingRecord.employeeName || '').trim().toLowerCase() ===
+                resolvedEmployeeName.toLowerCase()))
+            ? editingRecord
+            : null;
+
         const targetRecordId =
-          editingRecord && editingRecord.definitionId === def.id
-            ? editingRecord.id
-            : existingRecordsByDefId.get(def.id)?.id;
+          matchedEditingRecord?.id || existingRecordsByDefId.get(def.id)?.id;
 
         if (targetRecordId) {
           await updateKpiRecord(actor, targetRecordId, payload, settings);
@@ -321,27 +452,83 @@ export function KpiEntryView({
           await createKpiRecord(actor, payload, settings);
           createdCount += 1;
         }
+        succeededIds.push(def.id);
+      };
+
+      const batchSize = 5;
+      for (let i = 0; i < defsToSubmit.length; i += batchSize) {
+        const batch = defsToSubmit.slice(i, i + batchSize);
+        await Promise.all(
+          batch.map(async (def) => {
+            try {
+              await saveSingleDef(def);
+            } catch (err) {
+              const empLabel =
+                def.isEmployeeSpecific && def.employeeName ? ` (${def.employeeName.trim()})` : '';
+              failures.push({
+                label: `${def.title}${empLabel}`,
+                reason: extractErrorMessage(err, 'Unable to save KPI record.'),
+              });
+            }
+          })
+        );
+      }
+
+      if (succeededIds.length > 0) {
+        succeededIds.forEach((id) => dirtyDefIdsRef.current.delete(id));
+        setDirtyCountVersion((v) => v + 1);
       }
 
       const summaryParts: string[] = [];
       if (createdCount > 0) summaryParts.push(`${createdCount} created`);
       if (updatedCount > 0) summaryParts.push(`${updatedCount} updated`);
-      const scopeLabel = selectedEmployeeName
-        ? `for ${selectedEmployeeName}`
-        : selectedScope === 'general'
-          ? '(Department General KPIs)'
-          : 'department KPIs';
-      setSuccessMsg(
-        `Successfully saved ${visibleDefinitions.length} KPI record(s) ${scopeLabel} (${summaryParts.join(', ')}) for ${reportingPeriod} (${reportingYear}).`
-      );
-      if (onFinished) {
-        setTimeout(onFinished, 1200);
+
+      if (failures.length === 0) {
+        setSuccessMsg(
+          `Successfully saved ${succeededIds.length} KPI record(s) ${scopeDesc} (${summaryParts.join(', ')}) for ${reportingPeriod} (${reportingYear}).`
+        );
+        if (onFinished) {
+          finishTimerRef.current = window.setTimeout(onFinished, 1200);
+        }
+      } else {
+        if (succeededIds.length > 0) {
+          setSuccessMsg(
+            `Saved ${succeededIds.length} of ${defsToSubmit.length} KPI record(s) (${summaryParts.join(', ')}).`
+          );
+        }
+        const failurePreview = failures
+          .slice(0, 3)
+          .map((f) => `${f.label}: ${f.reason}`)
+          .join(' | ');
+        const extra = failures.length > 3 ? ` (+${failures.length - 3} more)` : '';
+        setErrorMsg(
+          `Failed to save ${failures.length} KPI record(s): ${failurePreview}${extra}`
+        );
       }
-    } catch (err) {
-      setErrorMsg(extractErrorMessage(err, 'Unable to save KPI records.'));
     } finally {
+      submittingRef.current = false;
       setSubmitting(false);
     }
+  };
+
+  const handleSubmitAll = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const scopeLabel = selectedEmployeeName
+      ? `for ${selectedEmployeeName}`
+      : selectedScope === 'general'
+        ? '(Department General KPIs)'
+        : 'department KPIs';
+    await submitDefinitionsList(visibleDefinitions, scopeLabel);
+  };
+
+  const handleSubmitVisibleAndEdited = async () => {
+    const mergedMap = new Map<string, KpiDefinition>();
+    visibleDefinitions.forEach((d) => mergedMap.set(d.id, d));
+    hiddenDirtyDefs.forEach((d) => mergedMap.set(d.id, d));
+    await submitDefinitionsList(
+      Array.from(mergedMap.values()),
+      'across edited & selected department KPIs'
+    );
   };
 
   if (editableDepartments.length === 0) {
@@ -611,20 +798,41 @@ export function KpiEntryView({
           </div>
 
           {visibleDefinitions.length > 0 && (
-            <div className="px-6 py-4 bg-[#E2E8F1] border-t border-slate-300/80 flex justify-end">
-              <button
-                type="submit"
-                disabled={submitting || (isPeriodLocked && !isSuperAdmin)}
-                className="px-6 py-3 rounded-lg bg-[#FACC15] hover:bg-amber-400 text-slate-950 font-semibold text-sm transition-colors disabled:opacity-50 cursor-pointer shadow-sm"
-              >
-                {submitting
-                  ? 'Submitting KPI Records...'
-                  : selectedEmployeeName
-                    ? `Submit KPIs for ${selectedEmployeeName} (${visibleDefinitions.length})`
-                    : selectedScope === 'general'
-                      ? `Submit Department General KPIs (${visibleDefinitions.length})`
-                      : `Submit All KPI Percentages (${visibleDefinitions.length})`}
-              </button>
+            <div className="px-6 py-4 bg-[#E2E8F1] border-t border-slate-300/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              {hiddenDirtyDefs.length > 0 ? (
+                <div className="text-xs text-amber-800 font-medium">
+                  {hiddenDirtyDefs.length} edited KPI(s) in another employee/scope are unsaved.
+                </div>
+              ) : (
+                <div />
+              )}
+              <div className="flex flex-wrap items-center justify-end gap-2.5">
+                {hiddenDirtyDefs.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={handleSubmitVisibleAndEdited}
+                    disabled={submitting || (isPeriodLocked && !isSuperAdmin)}
+                    className="px-4 py-3 rounded-lg bg-slate-900 hover:bg-slate-800 text-[#FACC15] font-semibold text-xs sm:text-sm transition-colors disabled:opacity-50 cursor-pointer shadow-sm"
+                  >
+                    {submitting
+                      ? 'Submitting...'
+                      : `Submit All Edited + Current (${visibleDefinitions.length + hiddenDirtyDefs.length})`}
+                  </button>
+                )}
+                <button
+                  type="submit"
+                  disabled={submitting || (isPeriodLocked && !isSuperAdmin)}
+                  className="px-6 py-3 rounded-lg bg-[#FACC15] hover:bg-amber-400 text-slate-950 font-semibold text-sm transition-colors disabled:opacity-50 cursor-pointer shadow-sm"
+                >
+                  {submitting
+                    ? 'Submitting KPI Records...'
+                    : selectedEmployeeName
+                      ? `Submit KPIs for ${selectedEmployeeName} (${visibleDefinitions.length})`
+                      : selectedScope === 'general'
+                        ? `Submit Department General KPIs (${visibleDefinitions.length})`
+                        : `Submit All KPI Percentages (${visibleDefinitions.length})`}
+                </button>
+              </div>
             </div>
           )}
         </div>

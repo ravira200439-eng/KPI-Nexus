@@ -377,11 +377,27 @@ export function UserManagementView() {
     );
   };
 
+  const canonicalizeEmployees = (list: string[]): string[] => {
+    const lowerToCanonical = new Map<string, string>();
+    employeesInSelectedDepts.forEach((name) => {
+      lowerToCanonical.set(name.toLowerCase(), name);
+    });
+    return Array.from(
+      new Set(
+        list
+          .map((n) => n.trim())
+          .filter(Boolean)
+          .map((n) => lowerToCanonical.get(n.toLowerCase()) || n)
+      )
+    );
+  };
+
   const handleAddCustomEmployee = () => {
     const trimmed = customEmployeeInput.trim().slice(0, 100);
     if (!trimmed) return;
-    if (!selectedEmployees.includes(trimmed)) {
-      setSelectedEmployees((prev) => [...prev, trimmed]);
+    const [canonical] = canonicalizeEmployees([trimmed]);
+    if (canonical && !selectedEmployees.includes(canonical)) {
+      setSelectedEmployees((prev) => [...prev, canonical]);
     }
     setCustomEmployeeInput('');
   };
@@ -406,7 +422,8 @@ export function UserManagementView() {
       setErrorMsg('Please assign at least one department for this role.');
       return;
     }
-    if (role === 'dept_employee_scoped' && selectedEmployees.length === 0) {
+    const cleanEmployees = canonicalizeEmployees(selectedEmployees);
+    if (role === 'dept_employee_scoped' && cleanEmployees.length === 0) {
       setErrorMsg(
         'Please select at least one relevant employee whose KPIs this user is allowed to view and edit.'
       );
@@ -428,7 +445,7 @@ export function UserManagementView() {
           departmentIds: selectedDepts,
           editableEmployeeNames:
             role === 'dept_employee_editor' || role === 'dept_employee_scoped'
-              ? selectedEmployees
+              ? cleanEmployees
               : [],
           isActive,
           notes,

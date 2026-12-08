@@ -83,7 +83,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
     const chunkedDeptIds = assignedDeptIds.slice(0, 30);
     const assignedEmployees = Array.from(
       new Set((permission.editableEmployeeNames || []).map((n) => n.trim()).filter(Boolean))
-    ).slice(0, 20);
+    ).slice(0, 50);
 
     // 1. System Settings
     unsubs.push(
