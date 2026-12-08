@@ -64,7 +64,11 @@ export function AdminPortalView({ onNavigate }: { onNavigate: (s: NavSection) =>
   );
 
   const editorsCount = userPermissions.filter(
-    (u) => (u.role === 'dept_editor' || u.role === 'dept_employee_editor') && u.isActive
+    (u) =>
+      (u.role === 'dept_editor' ||
+        u.role === 'dept_employee_editor' ||
+        u.role === 'dept_employee_scoped') &&
+      u.isActive
   ).length;
   const viewersCount = userPermissions.filter(
     (u) => (u.role === 'dept_viewer' || u.role === 'mgmt_viewer') && u.isActive
@@ -290,7 +294,7 @@ export function AdminPortalView({ onNavigate }: { onNavigate: (s: NavSection) =>
 // ============================================================================
 export function UserManagementView() {
   const { user } = useAuth();
-  const { departments, definitions, userPermissions } = useData();
+  const { departments, definitions, records, userPermissions } = useData();
 
   const [email, setEmail] = useState('');
   const [displayName, setDisplayName] = useState('');
@@ -307,8 +311,8 @@ export function UserManagementView() {
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [permToRemove, setPermToRemove] = useState<UserPermission | null>(null);
 
-  const availableEmployees = useMemo(() => {
-    const names = new Set<string>(selectedEmployees);
+  const employeesInSelectedDepts = useMemo(() => {
+    const names = new Set<string>();
     definitions.forEach((def) => {
       if (
         def.isEmployeeSpecific &&
@@ -318,8 +322,22 @@ export function UserManagementView() {
         names.add(def.employeeName.trim());
       }
     });
+    records.forEach((rec) => {
+      if (
+        rec.isEmployeeSpecific &&
+        rec.employeeName?.trim() &&
+        (selectedDepts.length === 0 || selectedDepts.includes(rec.departmentId))
+      ) {
+        names.add(rec.employeeName.trim());
+      }
+    });
     return Array.from(names).sort((a, b) => a.localeCompare(b));
-  }, [definitions, selectedDepts, selectedEmployees]);
+  }, [definitions, records, selectedDepts]);
+
+  const availableEmployees = useMemo(() => {
+    const names = new Set<string>([...selectedEmployees, ...employeesInSelectedDepts]);
+    return Array.from(names).sort((a, b) => a.localeCompare(b));
+  }, [selectedEmployees, employeesInSelectedDepts]);
 
   const resetForm = () => {
     setEmail('');
@@ -379,10 +397,19 @@ export function UserManagementView() {
       return;
     }
     if (
-      (role === 'dept_editor' || role === 'dept_employee_editor' || role === 'dept_viewer') &&
+      (role === 'dept_editor' ||
+        role === 'dept_employee_editor' ||
+        role === 'dept_employee_scoped' ||
+        role === 'dept_viewer') &&
       selectedDepts.length === 0
     ) {
       setErrorMsg('Please assign at least one department for this role.');
+      return;
+    }
+    if (role === 'dept_employee_scoped' && selectedEmployees.length === 0) {
+      setErrorMsg(
+        'Please select at least one relevant employee whose KPIs this user is allowed to view and edit.'
+      );
       return;
     }
 
@@ -399,7 +426,10 @@ export function UserManagementView() {
           displayName,
           role,
           departmentIds: selectedDepts,
-          editableEmployeeNames: role === 'dept_employee_editor' ? selectedEmployees : [],
+          editableEmployeeNames:
+            role === 'dept_employee_editor' || role === 'dept_employee_scoped'
+              ? selectedEmployees
+              : [],
           isActive,
           notes,
         },
@@ -538,6 +568,7 @@ export function UserManagementView() {
             >
               <option value="super_admin">Super Administrator</option>
               <option value="dept_editor">Department Editor</option>
+              <option value="dept_employee_scoped">Employee KPI Only (Relevant Employee View &amp; Edit)</option>
               <option value="dept_employee_editor">Dept / Employee Editor (View All)</option>
               <option value="dept_viewer">Department Viewer</option>
               <option value="mgmt_viewer">Management Viewer</option>
@@ -550,7 +581,16 @@ export function UserManagementView() {
             </div>
           )}
 
-          {(role === 'dept_editor' || role === 'dept_employee_editor' || role === 'dept_viewer') && (
+          {role === 'dept_employee_scoped' && (
+            <div className="p-3 rounded-lg bg-indigo-500/12 border border-indigo-500/30 text-[11px] text-slate-800 leading-relaxed">
+              <strong className="text-indigo-800">Relevant Employee View &amp; Edit Only:</strong> User can ONLY view and enter/edit KPIs belonging to the assigned employee(s) below within the selected department(s). All other employees&apos; KPIs and departments are hidden.
+            </div>
+          )}
+
+          {(role === 'dept_editor' ||
+            role === 'dept_employee_editor' ||
+            role === 'dept_employee_scoped' ||
+            role === 'dept_viewer') && (
             <div className="space-y-2">
               <label className="block text-xs font-semibold text-slate-700">
                 {role === 'dept_employee_editor'
@@ -578,13 +618,40 @@ export function UserManagementView() {
             </div>
           )}
 
-          {role === 'dept_employee_editor' && (
+          {(role === 'dept_editor' || role === 'dept_employee_scoped') && selectedDepts.length > 0 && (
+            <div className="p-3 rounded-lg bg-[#E2E8F1] border border-slate-300/80 space-y-1.5">
+              <label className="flex items-start gap-2.5 text-xs font-semibold text-slate-800 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={role === 'dept_employee_scoped'}
+                  onChange={(e) =>
+                    setRole(e.target.checked ? 'dept_employee_scoped' : 'dept_editor')
+                  }
+                  className="accent-amber-500 mt-0.5"
+                />
+                <span>
+                  Only allow View &amp; Edit for relevant employee KPI(s)
+                  <span className="block text-[11px] font-normal text-slate-600 mt-0.5">
+                    {employeesInSelectedDepts.length > 0
+                      ? `Selected department has ${employeesInSelectedDepts.length} employee-wise KPI profile(s). When enabled, user can only view and edit the checked employee(s) below.`
+                      : 'Restrict both View and Edit access strictly to assigned employee-wise KPIs in the selected department.'}
+                  </span>
+                </span>
+              </label>
+            </div>
+          )}
+
+          {(role === 'dept_employee_editor' || role === 'dept_employee_scoped') && (
             <div className="space-y-2">
               <label className="block text-xs font-semibold text-slate-700">
-                Editable Employee KPIs (Optional Scope)
+                {role === 'dept_employee_scoped'
+                  ? 'Relevant Employee(s) — View & Edit Allowed *'
+                  : 'Editable Employee KPIs (Optional Scope)'}
               </label>
               <p className="text-[11px] text-slate-500">
-                Select specific employee(s) to restrict edits strictly to their KPIs, or leave unselected to allow editing all KPIs in the assigned department(s).
+                {role === 'dept_employee_scoped'
+                  ? 'Select the specific employee(s) whose KPIs this user is allowed to view and edit.'
+                  : 'Select specific employee(s) to restrict edits strictly to their KPIs, or leave unselected to allow editing all KPIs in the assigned department(s).'}
               </p>
               <div className="max-h-36 overflow-y-auto space-y-1.5 p-2.5 rounded-lg bg-[#E2E8F1] border border-slate-300/80">
                 {availableEmployees.map((emp) => (
@@ -695,6 +762,23 @@ export function UserManagementView() {
                     <td className="py-3.5 px-4 text-slate-700 max-w-[260px]">
                       {p.role === 'super_admin' || p.role === 'mgmt_viewer' ? (
                         'All Company Departments'
+                      ) : p.role === 'dept_employee_scoped' ? (
+                        <div className="space-y-1">
+                          <div className="text-[11px] text-indigo-700 font-semibold">
+                            View &amp; Edit: Assigned Employee(s) Only
+                          </div>
+                          <div>
+                            <span className="text-slate-500">Dept: </span>
+                            {p.departmentIds.length > 0
+                              ? p.departmentIds.map((id) => deptMap.get(id) || id).join(', ')
+                              : 'None'}
+                          </div>
+                          {p.editableEmployeeNames && p.editableEmployeeNames.length > 0 && (
+                            <div className="text-[11px] font-medium text-amber-800">
+                              Employees: {p.editableEmployeeNames.join(', ')}
+                            </div>
+                          )}
+                        </div>
                       ) : p.role === 'dept_employee_editor' ? (
                         <div className="space-y-1">
                           <div className="text-[11px] text-emerald-700 font-semibold">
@@ -1086,12 +1170,13 @@ export function AccessPermissionsView({ onNavigate }: { onNavigate: (s: NavSecti
   const { userPermissions } = useData();
 
   const matrix = [
-    { capability: 'View All Departments & Consolidated Reports', sa: true, de: false, ee: true, dv: false, mv: true },
-    { capability: 'View Assigned Departments & Dashboards', sa: true, de: true, ee: true, dv: true, mv: true },
-    { capability: 'Enter, Edit & Delete Assigned Dept / Employee KPIs', sa: true, de: true, ee: true, dv: false, mv: false },
-    { capability: 'Modify Other Departments’ / Unassigned Employees’ KPIs', sa: true, de: false, ee: false, dv: false, mv: false },
-    { capability: 'Generate & Export PDF / Excel Reports', sa: true, de: true, ee: true, dv: true, mv: true },
-    { capability: 'Manage Users, Departments, Targets & Settings', sa: true, de: false, ee: false, dv: false, mv: false },
+    { capability: 'View All Departments & Consolidated Reports', sa: true, de: false, ee: true, es: false, dv: false, mv: true },
+    { capability: 'View Assigned Departments & Dashboards', sa: true, de: true, ee: true, es: true, dv: true, mv: true },
+    { capability: 'View Relevant Employee KPIs Only (Strict Scope)', sa: false, de: false, ee: false, es: true, dv: false, mv: false },
+    { capability: 'Enter, Edit & Delete Assigned Dept / Employee KPIs', sa: true, de: true, ee: true, es: true, dv: false, mv: false },
+    { capability: 'Modify Other Departments’ / Unassigned Employees’ KPIs', sa: true, de: false, ee: false, es: false, dv: false, mv: false },
+    { capability: 'Generate & Export PDF / Excel Reports', sa: true, de: true, ee: true, es: true, dv: true, mv: true },
+    { capability: 'Manage Users, Departments, Targets & Settings', sa: true, de: false, ee: false, es: false, dv: false, mv: false },
   ];
 
   return (
@@ -1129,7 +1214,8 @@ export function AccessPermissionsView({ onNavigate }: { onNavigate: (s: NavSecti
                 <th className="py-3 px-4">Permission Capability</th>
                 <th className="py-3 px-4 text-center text-amber-700">Super Admin</th>
                 <th className="py-3 px-4 text-center">Dept Editor</th>
-                <th className="py-3 px-4 text-center text-indigo-700">Emp Dept Editor</th>
+                <th className="py-3 px-4 text-center text-indigo-700">Emp Dept Editor (View All)</th>
+                <th className="py-3 px-4 text-center text-indigo-800">Emp Only (View &amp; Edit)</th>
                 <th className="py-3 px-4 text-center">Dept Viewer</th>
                 <th className="py-3 px-4 text-center">Mgmt Viewer</th>
               </tr>
@@ -1138,7 +1224,7 @@ export function AccessPermissionsView({ onNavigate }: { onNavigate: (s: NavSecti
               {matrix.map((row) => (
                 <tr key={row.capability} className="hover:bg-[#E5EBF3] transition-colors">
                   <td className="py-3.5 px-4 font-medium text-slate-800">{row.capability}</td>
-                  {[row.sa, row.de, row.ee, row.dv, row.mv].map((allowed, i) => (
+                  {[row.sa, row.de, row.ee, row.es, row.dv, row.mv].map((allowed, i) => (
                     <td key={i} className="py-3.5 px-4 text-center">
                       <span
                         className={`inline-block px-2 py-0.5 rounded text-[11px] font-semibold ${
@@ -1162,8 +1248,8 @@ export function AccessPermissionsView({ onNavigate }: { onNavigate: (s: NavSecti
         <h3 className="text-sm font-bold text-slate-900 font-display mb-3">
           Role Distribution Summary
         </h3>
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
-          {(['super_admin', 'dept_editor', 'dept_employee_editor', 'dept_viewer', 'mgmt_viewer'] as UserRole[]).map((r) => {
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-4">
+          {(['super_admin', 'dept_editor', 'dept_employee_editor', 'dept_employee_scoped', 'dept_viewer', 'mgmt_viewer'] as UserRole[]).map((r) => {
             const count = userPermissions.filter((u) => u.role === r && u.isActive).length;
             return (
               <div key={r} className="p-4 rounded-lg bg-[#E2E8F1] border border-slate-300/80">

@@ -33,15 +33,15 @@ export function KpiEntryView({
   editingRecord,
   onFinished,
 }: KpiEntryViewProps) {
-  const { user, permission, isSuperAdmin, isDeptEmployeeEditor } = useAuth();
+  const { user, permission, isSuperAdmin, isDeptEmployeeEditor, isDeptEmployeeScoped } = useAuth();
   const { activeDepartments, definitions, records, reportingPeriods, settings } = useData();
 
   const editableEmployees = useMemo(() => {
-    if (!isDeptEmployeeEditor) return [];
+    if (!isDeptEmployeeEditor && !isDeptEmployeeScoped) return [];
     return (permission?.editableEmployeeNames || [])
       .map((n) => n.trim())
       .filter(Boolean);
-  }, [isDeptEmployeeEditor, permission]);
+  }, [isDeptEmployeeEditor, isDeptEmployeeScoped, permission]);
 
   const editableDepartments = useMemo(() => {
     if (isSuperAdmin) return activeDepartments;
@@ -104,13 +104,13 @@ export function KpiEntryView({
 
   const deptDefinitions = useMemo(() => {
     const base = definitions.filter((d) => d.departmentId === departmentId && d.isActive);
-    if (isDeptEmployeeEditor && editableEmployees.length > 0) {
+    if (isDeptEmployeeScoped || (isDeptEmployeeEditor && editableEmployees.length > 0)) {
       return base.filter(
         (d) => d.isEmployeeSpecific && d.employeeName && editableEmployees.includes(d.employeeName.trim())
       );
     }
     return base;
-  }, [definitions, departmentId, isDeptEmployeeEditor, editableEmployees]);
+  }, [definitions, departmentId, isDeptEmployeeEditor, isDeptEmployeeScoped, editableEmployees]);
 
   const departmentEmployees = useMemo(() => {
     const map = new Map<string, number>();
@@ -418,7 +418,7 @@ export function KpiEntryView({
               onChange={(e) => setSelectedScope(e.target.value)}
               className="w-full bg-[#F5F7FA] border border-slate-300 rounded-lg px-3.5 py-2.5 text-sm text-slate-900 focus:outline-none focus:border-amber-500 focus:ring-2 focus:ring-amber-400/20"
             >
-              {editableEmployees.length > 0 ? (
+              {isDeptEmployeeScoped || editableEmployees.length > 0 ? (
                 <>
                   {departmentEmployees.length > 1 && (
                     <option value="all">All Assigned Employee KPIs ({deptDefinitions.length})</option>

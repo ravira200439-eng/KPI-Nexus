@@ -5,7 +5,7 @@ import { useData } from '../context/DataContext';
 import { ROLE_LABELS } from '../lib/kpiMath';
 
 export function UserProfileView() {
-  const { user, permission, role, canViewAll, isSuperAdmin, isDeptEmployeeEditor, logout } = useAuth();
+  const { user, permission, role, canViewAll, isSuperAdmin, isDeptEmployeeEditor, isDeptEmployeeScoped, logout } = useAuth();
   const { departments } = useData();
 
   const editableDeptIds = permission?.departmentIds || [];
@@ -76,9 +76,13 @@ export function UserProfileView() {
             </span>
           </div>
 
-          {isDeptEmployeeEditor && editableEmployees.length > 0 && (
+          {(isDeptEmployeeEditor || isDeptEmployeeScoped) && editableEmployees.length > 0 && (
             <div className="p-3 rounded-lg bg-indigo-500/10 border border-indigo-500/30 text-xs text-indigo-950">
-              <span className="font-semibold text-indigo-800">Assigned Editable Employees: </span>
+              <span className="font-semibold text-indigo-800">
+                {isDeptEmployeeScoped
+                  ? 'Assigned Employee Scope (View & Edit Only): '
+                  : 'Assigned Editable Employees: '}
+              </span>
               <span>{editableEmployees.join(', ')}</span>
             </div>
           )}
@@ -93,6 +97,7 @@ export function UserProfileView() {
                 const canEditThis =
                   isSuperAdmin ||
                   role === 'dept_editor' ||
+                  role === 'dept_employee_scoped' ||
                   (role === 'dept_employee_editor' && editableDeptIds.includes(d.id));
                 return (
                   <div
@@ -111,9 +116,11 @@ export function UserProfileView() {
                       }`}
                     >
                       {canEditThis
-                        ? role === 'dept_employee_editor' && editableEmployees.length > 0
-                          ? 'Employee Editor'
-                          : 'Editor'
+                        ? role === 'dept_employee_scoped'
+                          ? 'Employee View & Edit'
+                          : role === 'dept_employee_editor' && editableEmployees.length > 0
+                            ? 'Employee Editor'
+                            : 'Editor'
                         : 'View Only'}
                     </span>
                   </div>

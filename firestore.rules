@@ -76,6 +76,10 @@ service cloud.firestore {
       return hasActivePerm() && getPerm().role == 'dept_employee_editor';
     }
 
+    function isDeptEmployeeScoped() {
+      return hasActivePerm() && getPerm().role == 'dept_employee_scoped';
+    }
+
     function hasGlobalRead() {
       return isSuperAdmin() || isMgmtViewer() || isDeptEmployeeEditor();
     }
@@ -89,18 +93,48 @@ service cloud.firestore {
     }
 
     function canEditDept(deptId) {
-      return isSuperAdmin() || (hasActivePerm() && (getPerm().role == 'dept_editor' || getPerm().role == 'dept_employee_editor') && deptId in getPerm().departmentIds);
+      return isSuperAdmin() || (
+        hasActivePerm()
+        && (
+          getPerm().role == 'dept_editor'
+          || getPerm().role == 'dept_employee_editor'
+          || getPerm().role == 'dept_employee_scoped'
+        )
+        && deptId in getPerm().departmentIds
+      );
+    }
+
+    function isScopedEmployeePermReady() {
+      return ('editableEmployeeNames' in getPerm())
+        && getPerm().editableEmployeeNames is list
+        && getPerm().editableEmployeeNames.size() > 0;
+    }
+
+    function matchesAssignedEmployeeSafe(data) {
+      return isScopedEmployeePermReady()
+        && ('isEmployeeSpecific' in data) && data.isEmployeeSpecific == true
+        && ('employeeName' in data) && data.employeeName is string
+        && (data.employeeName in getPerm().editableEmployeeNames);
+    }
+
+    function canViewRecordEmployee(data) {
+      return isSuperAdmin()
+        || !isDeptEmployeeScoped()
+        || matchesAssignedEmployeeSafe(data);
     }
 
     function canEditRecordEmployee(data) {
       return isSuperAdmin()
-        || !isDeptEmployeeEditor()
-        || !('editableEmployeeNames' in getPerm())
-        || getPerm().editableEmployeeNames.size() == 0
-        || (
-          ('isEmployeeSpecific' in data) && data.isEmployeeSpecific == true
-          && ('employeeName' in data) && data.employeeName in getPerm().editableEmployeeNames
-        );
+        || (isDeptEmployeeScoped() && matchesAssignedEmployeeSafe(data))
+        || (!isDeptEmployeeScoped() && (
+          !isDeptEmployeeEditor()
+          || !('editableEmployeeNames' in getPerm())
+          || getPerm().editableEmployeeNames.size() == 0
+          || (
+            ('isEmployeeSpecific' in data) && data.isEmployeeSpecific == true
+            && ('employeeName' in data) && data.employeeName in getPerm().editableEmployeeNames
+          )
+        ));
     }
 
     function isValidHttpsOrEmpty(val) {
@@ -131,13 +165,19 @@ service cloud.firestore {
         && data.email is string && data.email.size() >= 5 && data.email.size() <= 120
         && data.email.matches('^[a-zA-Z0-9._+\\-]+@[a-zA-Z0-9.\\-]+\\.[a-zA-Z]{2,}$')
         && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
-        && data.role in ['super_admin', 'dept_editor', 'dept_employee_editor', 'dept_viewer', 'mgmt_viewer']
+        && data.role in ['super_admin', 'dept_editor', 'dept_employee_editor', 'dept_employee_scoped', 'dept_viewer', 'mgmt_viewer']
         && data.departmentIds is list && data.departmentIds.size() <= 50
         && (data.departmentIds.size() == 0 || (data.departmentIds[0] is string && data.departmentIds[0].size() <= 64))
         && (!('editableEmployeeNames' in data) || (
           data.editableEmployeeNames is list
           && data.editableEmployeeNames.size() <= 50
           && (data.editableEmployeeNames.size() == 0 || (data.editableEmployeeNames[0] is string && data.editableEmployeeNames[0].size() <= 100))
+        ))
+        && (data.role != 'dept_employee_scoped' || (
+          data.departmentIds.size() >= 1
+          && ('editableEmployeeNames' in data)
+          && data.editableEmployeeNames is list
+          && data.editableEmployeeNames.size() >= 1
         ))
         && data.isActive is bool
         && data.notes is string && data.notes.size() <= 300
@@ -390,8 +430,24 @@ service cloud.firestore {
     }
 
     match /kpi_definitions/{definitionId} {
-      allow get: if isAuthorizedUser() && isValidId(definitionId) && canViewDept(existing().departmentId);
-      allow list: if isAuthorizedUser() && (hasGlobalRead() || (resource.data.departmentId in getPerm().departmentIds));
+      allow get: if isAuthorizedUser()
+        && isValidId(definitionId)
+        && canViewDept(existing().departmentId)
+        && canViewRecordEmployee(existing());
+      allow list: if isAuthorizedUser() && (
+        hasGlobalRead()
+        || (
+          isDeptEmployeeScoped()
+          && isScopedEmployeePermReady()
+          && (resource.data.departmentId in getPerm().departmentIds)
+          && resource.data.isEmployeeSpecific == true
+          && (resource.data.employeeName in getPerm().editableEmployeeNames)
+        )
+        || (
+          !isDeptEmployeeScoped()
+          && (resource.data.departmentId in getPerm().departmentIds)
+        )
+      );
       allow create: if isSuperAdmin()
         && isValidId(definitionId)
         && isValidKpiDefinition(incoming())
@@ -413,8 +469,24 @@ service cloud.firestore {
     }
 
     match /kpi_records/{recordId} {
-      allow get: if isAuthorizedUser() && isValidId(recordId) && canViewDept(existing().departmentId);
-      allow list: if isAuthorizedUser() && (hasGlobalRead() || (resource.data.departmentId in getPerm().departmentIds));
+      allow get: if isAuthorizedUser()
+        && isValidId(recordId)
+        && canViewDept(existing().departmentId)
+        && canViewRecordEmployee(existing());
+      allow list: if isAuthorizedUser() && (
+        hasGlobalRead()
+        || (
+          isDeptEmployeeScoped()
+          && isScopedEmployeePermReady()
+          && (resource.data.departmentId in getPerm().departmentIds)
+          && resource.data.isEmployeeSpecific == true
+          && (resource.data.employeeName in getPerm().editableEmployeeNames)
+        )
+        || (
+          !isDeptEmployeeScoped()
+          && (resource.data.departmentId in getPerm().departmentIds)
+        )
+      );
       allow create: if isAuthorizedUser()
         && isValidId(recordId)
         && isValidKpiRecord(incoming())
@@ -480,8 +552,16 @@ service cloud.firestore {
     }
 
     match /notifications/{notificationId} {
-      allow get: if isAuthorizedUser() && isValidId(notificationId) && (hasGlobalRead() || existing().departmentId == '' || canViewDept(existing().departmentId));
-      allow list: if isAuthorizedUser() && (hasGlobalRead() || resource.data.departmentId == '' || (resource.data.departmentId in getPerm().departmentIds));
+      allow get: if isAuthorizedUser() && isValidId(notificationId) && (
+        hasGlobalRead()
+        || existing().departmentId == ''
+        || (!isDeptEmployeeScoped() && canViewDept(existing().departmentId))
+      );
+      allow list: if isAuthorizedUser() && (
+        hasGlobalRead()
+        || resource.data.departmentId == ''
+        || (!isDeptEmployeeScoped() && (resource.data.departmentId in getPerm().departmentIds))
+      );
       allow create: if isAuthorizedUser()
         && isValidId(notificationId)
         && isValidNotification(incoming())
@@ -497,7 +577,7 @@ service cloud.firestore {
         && incoming().createdByUid == existing().createdByUid
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && (hasGlobalRead() || existing().departmentId == '' || canViewDept(existing().departmentId))
+        && (hasGlobalRead() || existing().departmentId == '' || (!isDeptEmployeeScoped() && canViewDept(existing().departmentId)))
         && incoming().diff(existing()).affectedKeys().hasOnly(['readByUids', 'updatedAt']);
       allow delete: if isSuperAdmin() && isValidId(notificationId);
     }

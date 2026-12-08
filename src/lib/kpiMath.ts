@@ -56,6 +56,7 @@ export const ROLE_LABELS: Record<UserRole, string> = {
   super_admin: 'Super Administrator',
   dept_editor: 'Department Editor',
   dept_employee_editor: 'Dept / Employee Editor (View All)',
+  dept_employee_scoped: 'Employee KPI (View & Edit Assigned Only)',
   dept_viewer: 'Department Viewer',
   mgmt_viewer: 'Management Viewer',
 };

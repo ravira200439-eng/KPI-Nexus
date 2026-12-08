@@ -19,6 +19,7 @@ interface AuthContextValue {
   isSuperAdmin: boolean;
   isMgmtViewer: boolean;
   isDeptEmployeeEditor: boolean;
+  isDeptEmployeeScoped: boolean;
   canViewAll: boolean;
   isEditor: boolean;
   isViewerOnly: boolean;
@@ -165,10 +166,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const isSuperAdmin = isAuthorized && role === 'super_admin';
   const isMgmtViewer = isAuthorized && role === 'mgmt_viewer';
   const isDeptEmployeeEditor = isAuthorized && role === 'dept_employee_editor';
+  const isDeptEmployeeScoped = isAuthorized && role === 'dept_employee_scoped';
   const canViewAll = isSuperAdmin || isMgmtViewer || isDeptEmployeeEditor;
   const isEditor =
     isAuthorized &&
-    (role === 'super_admin' || role === 'dept_editor' || role === 'dept_employee_editor');
+    (role === 'super_admin' ||
+      role === 'dept_editor' ||
+      role === 'dept_employee_editor' ||
+      role === 'dept_employee_scoped');
   const isViewerOnly = isAuthorized && (role === 'dept_viewer' || role === 'mgmt_viewer');
 
   return (
@@ -181,6 +186,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         isSuperAdmin,
         isMgmtViewer,
         isDeptEmployeeEditor,
+        isDeptEmployeeScoped,
         canViewAll,
         isEditor,
         isViewerOnly,

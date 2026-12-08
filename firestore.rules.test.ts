@@ -109,5 +109,21 @@ export const DIRTY_DOZEN_CASES: DirtyDozenCase[] = [
     operation: 'delete',
     expected: 'PERMISSION_DENIED',
     payloadSummary: { actorRole: 'super_admin' }
+  },
+  {
+    id: 'DD-13',
+    name: 'Cross-Employee Read by Scoped Employee User',
+    collection: 'kpi_records',
+    operation: 'list',
+    expected: 'PERMISSION_DENIED',
+    payloadSummary: { actorRole: 'dept_employee_scoped', actorDeptIds: ['dept_ops'], editableEmployeeNames: ['Alice'], queryEmployee: 'Bob' }
+  },
+  {
+    id: 'DD-14',
+    name: 'Cross-Employee Write by Scoped Employee User',
+    collection: 'kpi_records',
+    operation: 'create',
+    expected: 'PERMISSION_DENIED',
+    payloadSummary: { actorRole: 'dept_employee_scoped', actorDeptIds: ['dept_ops'], editableEmployeeNames: ['Alice'], employeeName: 'Bob' }
   }
 ];

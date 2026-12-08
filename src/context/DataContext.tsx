@@ -43,7 +43,7 @@ interface DataContextValue {
 const DataContext = createContext<DataContextValue | undefined>(undefined);
 
 export function DataProvider({ children }: { children: React.ReactNode }) {
-  const { user, permission, isAuthorized, isSuperAdmin, canViewAll } = useAuth();
+  const { user, permission, isAuthorized, isSuperAdmin, isDeptEmployeeScoped, canViewAll } = useAuth();
 
   const [departments, setDepartments] = useState<Department[]>([]);
   const [categories, setCategories] = useState<KpiCategory[]>([]);
@@ -81,6 +81,9 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
     const hasGlobalRead = canViewAll;
     const assignedDeptIds = permission.departmentIds || [];
     const chunkedDeptIds = assignedDeptIds.slice(0, 30);
+    const assignedEmployees = Array.from(
+      new Set((permission.editableEmployeeNames || []).map((n) => n.trim()).filter(Boolean))
+    ).slice(0, 20);
 
     // 1. System Settings
     unsubs.push(
@@ -200,6 +203,42 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
           (err) => handleFirestoreError(err, OperationType.LIST, 'kpi_definitions')
         )
       );
+    } else if (isDeptEmployeeScoped) {
+      if (chunkedDeptIds.length > 0 && assignedEmployees.length > 0) {
+        const defsByPair = new Map<string, KpiDefinition[]>();
+        const mergeScopedDefs = () => {
+          const merged = new Map<string, KpiDefinition>();
+          defsByPair.forEach((arr) => arr.forEach((item) => merged.set(item.id, item)));
+          const list = Array.from(merged.values());
+          list.sort((a, b) => a.title.localeCompare(b.title));
+          setDefinitions(list);
+        };
+        chunkedDeptIds.forEach((deptId) => {
+          assignedEmployees.forEach((empName) => {
+            const pairKey = `${deptId}::${empName}`;
+            unsubs.push(
+              onSnapshot(
+                query(
+                  collection(db, 'kpi_definitions'),
+                  where('departmentId', '==', deptId),
+                  where('isEmployeeSpecific', '==', true),
+                  where('employeeName', '==', empName)
+                ),
+                (snap) => {
+                  defsByPair.set(
+                    pairKey,
+                    snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<KpiDefinition, 'id'>) }))
+                  );
+                  mergeScopedDefs();
+                },
+                (err) => handleFirestoreError(err, OperationType.LIST, 'kpi_definitions')
+              )
+            );
+          });
+        });
+      } else {
+        setDefinitions([]);
+      }
     } else if (chunkedDeptIds.length > 0) {
       unsubs.push(
         onSnapshot(
@@ -233,6 +272,46 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
           (err) => handleFirestoreError(err, OperationType.LIST, 'kpi_records')
         )
       );
+    } else if (isDeptEmployeeScoped) {
+      if (chunkedDeptIds.length > 0 && assignedEmployees.length > 0) {
+        const recsByPair = new Map<string, KpiRecord[]>();
+        const mergeScopedRecs = () => {
+          const merged = new Map<string, KpiRecord>();
+          recsByPair.forEach((arr) => arr.forEach((item) => merged.set(item.id, item)));
+          const list = Array.from(merged.values());
+          list.sort((a, b) => {
+            const ta = a.updatedAt?.toMillis?.() ?? 0;
+            const tb = b.updatedAt?.toMillis?.() ?? 0;
+            return tb - ta;
+          });
+          setRecords(list);
+        };
+        chunkedDeptIds.forEach((deptId) => {
+          assignedEmployees.forEach((empName) => {
+            const pairKey = `${deptId}::${empName}`;
+            unsubs.push(
+              onSnapshot(
+                query(
+                  collection(db, 'kpi_records'),
+                  where('departmentId', '==', deptId),
+                  where('isEmployeeSpecific', '==', true),
+                  where('employeeName', '==', empName)
+                ),
+                (snap) => {
+                  recsByPair.set(
+                    pairKey,
+                    snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<KpiRecord, 'id'>) }))
+                  );
+                  mergeScopedRecs();
+                },
+                (err) => handleFirestoreError(err, OperationType.LIST, 'kpi_records')
+              )
+            );
+          });
+        });
+      } else {
+        setRecords([]);
+      }
     } else if (chunkedDeptIds.length > 0) {
       unsubs.push(
         onSnapshot(
@@ -288,7 +367,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
           (err) => handleFirestoreError(err, OperationType.LIST, 'notifications')
         )
       );
-      if (chunkedDeptIds.length > 0) {
+      if (!isDeptEmployeeScoped && chunkedDeptIds.length > 0) {
         unsubs.push(
           onSnapshot(
             query(collection(db, 'notifications'), where('departmentId', 'in', chunkedDeptIds)),
@@ -344,7 +423,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
     return () => {
       unsubs.forEach((u) => u());
     };
-  }, [isAuthorized, permission, user, isSuperAdmin, canViewAll]);
+  }, [isAuthorized, permission, user, isSuperAdmin, isDeptEmployeeScoped, canViewAll]);
 
   const activeDepartments = useMemo(
     () => departments.filter((d) => d.isActive),

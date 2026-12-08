@@ -2,6 +2,7 @@ export type UserRole =
   | 'super_admin'
   | 'dept_editor'
   | 'dept_employee_editor'
+  | 'dept_employee_scoped'
   | 'dept_viewer'
   | 'mgmt_viewer';
 

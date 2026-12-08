@@ -157,7 +157,7 @@ export async function upsertUserPermission(
       : input.departmentIds.slice(0, 50);
 
   const cleanEmployees =
-    input.role === 'dept_employee_editor'
+    input.role === 'dept_employee_editor' || input.role === 'dept_employee_scoped'
       ? Array.from(
           new Set(
             (input.editableEmployeeNames || [])
@@ -166,6 +166,10 @@ export async function upsertUserPermission(
           )
         ).slice(0, 50)
       : [];
+
+  if (input.role === 'dept_employee_scoped' && (cleanDepts.length === 0 || cleanEmployees.length === 0)) {
+    throw new Error('Please assign at least one department and one employee for Employee KPI View & Edit access.');
+  }
 
   try {
     const existingSnap = await getDoc(docRef);
