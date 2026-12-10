@@ -5,7 +5,7 @@ import {
   signOut,
   type User,
 } from 'firebase/auth';
-import { doc, getDoc, serverTimestamp, setDoc } from 'firebase/firestore';
+import { doc, getDoc, onSnapshot, serverTimestamp, setDoc, type Unsubscribe } from 'firebase/firestore';
 import { auth, db, googleProvider } from '../lib/firebase';
 import { BOOTSTRAPPED_ADMIN_EMAIL, safeEmailKey } from '../lib/kpiMath';
 import { upsertUserProfile } from '../lib/firestoreService';
@@ -110,7 +110,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   useEffect(() => {
+    let permUnsub: Unsubscribe | null = null;
+
     const unsub = onAuthStateChanged(auth, async (firebaseUser) => {
+      if (permUnsub) {
+        permUnsub();
+        permUnsub = null;
+      }
       setAuthLoading(true);
       setAuthError(null);
       try {
@@ -121,6 +127,31 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         } else {
           setUser(firebaseUser);
           await loadPermissionForUser(firebaseUser);
+          const email = (firebaseUser.email || '').trim().toLowerCase();
+          if (email && firebaseUser.emailVerified) {
+            const permRef = doc(db, 'user_permissions', safeEmailKey(email));
+            permUnsub = onSnapshot(
+              permRef,
+              (snap) => {
+                if (!snap.exists()) {
+                  setPermission(null);
+                  setUnauthorizedEmail(email);
+                  return;
+                }
+                const data = snap.data() as Omit<UserPermission, 'id'>;
+                if (!data.isActive) {
+                  setPermission(null);
+                  setUnauthorizedEmail(email);
+                  return;
+                }
+                setPermission({ id: snap.id, ...data });
+                setUnauthorizedEmail(null);
+              },
+              (err) => {
+                console.warn('Permission listener warning:', err);
+              }
+            );
+          }
         }
       } catch (err) {
         console.error('Auth verification error:', err);
@@ -133,7 +164,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
     });
 
-    return () => unsub();
+    return () => {
+      if (permUnsub) permUnsub();
+      unsub();
+    };
   }, []);
 
   const signInWithGoogle = async () => {

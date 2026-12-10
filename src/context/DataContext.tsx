@@ -81,7 +81,13 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
     setDataLoading(true);
     const unsubs: Unsubscribe[] = [];
     const hasGlobalRead = canViewAll;
-    const assignedDeptIds = permission.departmentIds || [];
+    const assignedDeptIds = Array.from(
+      new Set(
+        (permission.departmentIds || [])
+          .map((id) => (typeof id === 'string' ? id.trim() : ''))
+          .filter(Boolean)
+      )
+    );
     const chunkedDeptIds = assignedDeptIds.slice(0, 30);
     const assignedEmployees = Array.from(
       new Set(
@@ -140,18 +146,30 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
         )
       );
     } else if (chunkedDeptIds.length > 0) {
-      unsubs.push(
-        onSnapshot(
-          query(collection(db, 'departments'), where('id', 'in', chunkedDeptIds)),
-          (snap) => {
-            const list = snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Department, 'id'>) }));
-            list.sort((a, b) => a.name.localeCompare(b.name));
-            setDepartments(list);
-            setDataLoading(false);
-          },
-          (err) => captureSnapshotError(err, OperationType.LIST, 'departments')
-        )
-      );
+      const deptsById = new Map<string, Department[]>();
+      const mergeDepts = () => {
+        const merged = new Map<string, Department>();
+        deptsById.forEach((arr) => arr.forEach((item) => merged.set(item.id, item)));
+        const list = Array.from(merged.values());
+        list.sort((a, b) => a.name.localeCompare(b.name));
+        setDepartments(list);
+        setDataLoading(false);
+      };
+      chunkedDeptIds.forEach((deptId) => {
+        unsubs.push(
+          onSnapshot(
+            query(collection(db, 'departments'), where('id', '==', deptId)),
+            (snap) => {
+              deptsById.set(
+                deptId,
+                snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Department, 'id'>) }))
+              );
+              mergeDepts();
+            },
+            (err) => captureSnapshotError(err, OperationType.LIST, 'departments')
+          )
+        );
+      });
     } else {
       setDepartments([]);
       setDataLoading(false);
@@ -172,10 +190,11 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
       );
     } else {
       let globalCats: KpiCategory[] = [];
-      let deptCats: KpiCategory[] = [];
+      const deptCatsByDept = new Map<string, KpiCategory[]>();
       const mergeCats = () => {
         const map = new Map<string, KpiCategory>();
-        [...globalCats, ...deptCats].forEach((c) => map.set(c.id, c));
+        globalCats.forEach((c) => map.set(c.id, c));
+        deptCatsByDept.forEach((arr) => arr.forEach((c) => map.set(c.id, c)));
         setCategories(Array.from(map.values()).sort((a, b) => a.name.localeCompare(b.name)));
       };
 
@@ -190,18 +209,21 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
         )
       );
 
-      if (chunkedDeptIds.length > 0) {
+      chunkedDeptIds.forEach((deptId) => {
         unsubs.push(
           onSnapshot(
-            query(collection(db, 'kpi_categories'), where('departmentId', 'in', chunkedDeptIds)),
+            query(collection(db, 'kpi_categories'), where('departmentId', '==', deptId)),
             (snap) => {
-              deptCats = snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<KpiCategory, 'id'>) }));
+              deptCatsByDept.set(
+                deptId,
+                snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<KpiCategory, 'id'>) }))
+              );
               mergeCats();
             },
             (err) => captureSnapshotError(err, OperationType.LIST, 'kpi_categories')
           )
         );
-      }
+      });
     }
 
     // 5. KPI Definitions
@@ -254,17 +276,29 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
         setDefinitions([]);
       }
     } else if (chunkedDeptIds.length > 0) {
-      unsubs.push(
-        onSnapshot(
-          query(collection(db, 'kpi_definitions'), where('departmentId', 'in', chunkedDeptIds)),
-          (snap) => {
-            const list = snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<KpiDefinition, 'id'>) }));
-            list.sort((a, b) => a.title.localeCompare(b.title));
-            setDefinitions(list);
-          },
-          (err) => captureSnapshotError(err, OperationType.LIST, 'kpi_definitions')
-        )
-      );
+      const defsByDept = new Map<string, KpiDefinition[]>();
+      const mergeDeptDefs = () => {
+        const merged = new Map<string, KpiDefinition>();
+        defsByDept.forEach((arr) => arr.forEach((item) => merged.set(item.id, item)));
+        const list = Array.from(merged.values());
+        list.sort((a, b) => a.title.localeCompare(b.title));
+        setDefinitions(list);
+      };
+      chunkedDeptIds.forEach((deptId) => {
+        unsubs.push(
+          onSnapshot(
+            query(collection(db, 'kpi_definitions'), where('departmentId', '==', deptId)),
+            (snap) => {
+              defsByDept.set(
+                deptId,
+                snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<KpiDefinition, 'id'>) }))
+              );
+              mergeDeptDefs();
+            },
+            (err) => captureSnapshotError(err, OperationType.LIST, 'kpi_definitions')
+          )
+        );
+      });
     } else {
       setDefinitions([]);
     }
@@ -327,21 +361,33 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
         setRecords([]);
       }
     } else if (chunkedDeptIds.length > 0) {
-      unsubs.push(
-        onSnapshot(
-          query(collection(db, 'kpi_records'), where('departmentId', 'in', chunkedDeptIds)),
-          (snap) => {
-            const list = snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<KpiRecord, 'id'>) }));
-            list.sort((a, b) => {
-              const ta = a.updatedAt?.toMillis?.() ?? 0;
-              const tb = b.updatedAt?.toMillis?.() ?? 0;
-              return tb - ta;
-            });
-            setRecords(list);
-          },
-          (err) => captureSnapshotError(err, OperationType.LIST, 'kpi_records')
-        )
-      );
+      const recsByDept = new Map<string, KpiRecord[]>();
+      const mergeDeptRecs = () => {
+        const merged = new Map<string, KpiRecord>();
+        recsByDept.forEach((arr) => arr.forEach((item) => merged.set(item.id, item)));
+        const list = Array.from(merged.values());
+        list.sort((a, b) => {
+          const ta = a.updatedAt?.toMillis?.() ?? 0;
+          const tb = b.updatedAt?.toMillis?.() ?? 0;
+          return tb - ta;
+        });
+        setRecords(list);
+      };
+      chunkedDeptIds.forEach((deptId) => {
+        unsubs.push(
+          onSnapshot(
+            query(collection(db, 'kpi_records'), where('departmentId', '==', deptId)),
+            (snap) => {
+              recsByDept.set(
+                deptId,
+                snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<KpiRecord, 'id'>) }))
+              );
+              mergeDeptRecs();
+            },
+            (err) => captureSnapshotError(err, OperationType.LIST, 'kpi_records')
+          )
+        );
+      });
     } else {
       setRecords([]);
     }
@@ -361,10 +407,11 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
       );
     } else {
       let globalNotifs: NotificationItem[] = [];
-      let deptNotifs: NotificationItem[] = [];
+      const deptNotifsByDept = new Map<string, NotificationItem[]>();
       const mergeNotifs = () => {
         const map = new Map<string, NotificationItem>();
-        [...globalNotifs, ...deptNotifs].forEach((n) => map.set(n.id, n));
+        globalNotifs.forEach((n) => map.set(n.id, n));
+        deptNotifsByDept.forEach((arr) => arr.forEach((n) => map.set(n.id, n)));
         setNotifications(
           Array.from(map.values()).sort(
             (a, b) => (b.createdAt?.toMillis?.() ?? 0) - (a.createdAt?.toMillis?.() ?? 0)
@@ -381,17 +428,22 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
           (err) => captureSnapshotError(err, OperationType.LIST, 'notifications')
         )
       );
-      if (!isDeptEmployeeScoped && chunkedDeptIds.length > 0) {
-        unsubs.push(
-          onSnapshot(
-            query(collection(db, 'notifications'), where('departmentId', 'in', chunkedDeptIds)),
-            (snap) => {
-              deptNotifs = snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<NotificationItem, 'id'>) }));
-              mergeNotifs();
-            },
-            (err) => captureSnapshotError(err, OperationType.LIST, 'notifications')
-          )
-        );
+      if (!isDeptEmployeeScoped) {
+        chunkedDeptIds.forEach((deptId) => {
+          unsubs.push(
+            onSnapshot(
+              query(collection(db, 'notifications'), where('departmentId', '==', deptId)),
+              (snap) => {
+                deptNotifsByDept.set(
+                  deptId,
+                  snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<NotificationItem, 'id'>) }))
+                );
+                mergeNotifs();
+              },
+              (err) => captureSnapshotError(err, OperationType.LIST, 'notifications')
+            )
+          );
+        });
       }
     }
 
