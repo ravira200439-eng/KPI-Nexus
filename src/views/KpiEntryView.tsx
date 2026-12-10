@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { AlertCircle, CheckCircle2, Lock, Target, Users } from 'lucide-react';
+import { CheckCircle2, Lock, Target } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useData } from '../context/DataContext';
 import { createKpiRecord, updateKpiRecord } from '../lib/firestoreService';
@@ -17,18 +17,11 @@ interface KpiEntryViewProps {
   onFinished?: () => void;
 }
 
-function extractErrorMessage(err: unknown, fallback: string, role?: string | null): string {
+function extractErrorMessage(err: unknown, fallback: string): string {
   if (!(err instanceof Error)) return fallback;
   try {
     const parsed = JSON.parse(err.message);
-    if (parsed && typeof parsed.error === 'string') {
-      const ctxParts: string[] = [];
-      if (parsed.operationType) ctxParts.push(String(parsed.operationType));
-      if (parsed.path) ctxParts.push(String(parsed.path));
-      if (role) ctxParts.push(`role:${role}`);
-      const ctxSuffix = ctxParts.length > 0 ? ` [${ctxParts.join(' · ')}]` : '';
-      return `${parsed.error}${ctxSuffix}`;
-    }
+    if (parsed && typeof parsed.error === 'string') return parsed.error;
   } catch {
     // Plain error message
   }
@@ -43,32 +36,21 @@ export function KpiEntryView({
   const { user, permission, isSuperAdmin, isDeptEmployeeEditor, isDeptEmployeeScoped } = useAuth();
   const { activeDepartments, definitions, records, reportingPeriods, settings } = useData();
 
-  const rawPermissionEmployees = useMemo(() => {
+  const editableEmployees = useMemo(() => {
     if (!isDeptEmployeeEditor && !isDeptEmployeeScoped) return [];
-    return (permission?.editableEmployeeNames || []).filter(
-      (n): n is string => typeof n === 'string' && n.trim().length > 0
-    );
+    return (permission?.editableEmployeeNames || [])
+      .map((n) => n.trim())
+      .filter(Boolean);
   }, [isDeptEmployeeEditor, isDeptEmployeeScoped, permission]);
 
-  const permissionEditableSet = useMemo(
-    () => new Set(rawPermissionEmployees),
-    [rawPermissionEmployees]
-  );
-
-  const editableEmployees = useMemo(
-    () => rawPermissionEmployees.map((n) => n.trim()),
-    [rawPermissionEmployees]
-  );
-
-  // Maps lowercased trimmed employee name -> exact string stored in permission.editableEmployeeNames
   const editableEmployeesLowerMap = useMemo(() => {
     const map = new Map<string, string>();
-    rawPermissionEmployees.forEach((rawName) => {
-      const key = rawName.trim().toLowerCase();
-      if (!map.has(key)) map.set(key, rawName);
+    editableEmployees.forEach((name) => {
+      const key = name.toLowerCase();
+      if (!map.has(key)) map.set(key, name);
     });
     return map;
-  }, [rawPermissionEmployees]);
+  }, [editableEmployees]);
 
   const editableDepartments = useMemo(() => {
     if (isSuperAdmin) return activeDepartments;
@@ -103,7 +85,6 @@ export function KpiEntryView({
   const [formDataMap, setFormDataMap] = useState<Record<string, { pct: string; remarks: string }>>({});
   const dirtyDefIdsRef = useRef<Set<string>>(new Set());
   const [dirtyCountVersion, setDirtyCountVersion] = useState(0);
-  const [syncVersion, setSyncVersion] = useState(0);
   const submittingRef = useRef(false);
   const finishTimerRef = useRef<number | null>(null);
 
@@ -137,41 +118,24 @@ export function KpiEntryView({
   }, [editingRecord, preselectedDepartmentId]);
 
   useEffect(() => {
-    if (editingRecord) return;
-    if (
-      editableDepartments.length > 0 &&
-      (!departmentId || !editableDepartments.some((d) => d.id === departmentId))
-    ) {
+    if (!departmentId && editableDepartments.length > 0) {
       setDepartmentId(editableDepartments[0].id);
     }
-  }, [departmentId, editableDepartments, editingRecord]);
+  }, [departmentId, editableDepartments]);
 
   const deptDefinitions = useMemo(() => {
     const base = definitions.filter((d) => d.departmentId === departmentId && d.isActive);
-    const filtered =
-      isDeptEmployeeScoped || (isDeptEmployeeEditor && editableEmployees.length > 0)
-        ? base.filter((d) => {
-            if (!d.isEmployeeSpecific || !d.employeeName) return false;
-            const trimmed = d.employeeName.trim();
-            return (
-              editableEmployees.includes(trimmed) ||
-              editableEmployeesLowerMap.has(trimmed.toLowerCase())
-            );
-          })
-        : base;
-
-    // Group Department General KPIs first, then Employee-Specific KPIs grouped alphabetically by employee
-    return [...filtered].sort((a, b) => {
-      const aEmp = a.isEmployeeSpecific ? (a.employeeName || '').trim() : '';
-      const bEmp = b.isEmployeeSpecific ? (b.employeeName || '').trim() : '';
-      if (!aEmp && bEmp) return -1;
-      if (aEmp && !bEmp) return 1;
-      if (aEmp && bEmp) {
-        const empCmp = aEmp.localeCompare(bEmp);
-        if (empCmp !== 0) return empCmp;
-      }
-      return a.title.localeCompare(b.title);
-    });
+    if (isDeptEmployeeScoped || (isDeptEmployeeEditor && editableEmployees.length > 0)) {
+      return base.filter((d) => {
+        if (!d.isEmployeeSpecific || !d.employeeName) return false;
+        const trimmed = d.employeeName.trim();
+        return (
+          editableEmployees.includes(trimmed) ||
+          editableEmployeesLowerMap.has(trimmed.toLowerCase())
+        );
+      });
+    }
+    return base;
   }, [
     definitions,
     departmentId,
@@ -223,9 +187,9 @@ export function KpiEntryView({
       return deptDefinitions.filter((d) => !d.isEmployeeSpecific || !d.employeeName?.trim());
     }
     if (selectedScope.startsWith('emp:')) {
-      const targetEmp = selectedScope.slice(4).toLowerCase();
+      const targetEmp = selectedScope.slice(4);
       return deptDefinitions.filter(
-        (d) => d.isEmployeeSpecific && (d.employeeName || '').trim().toLowerCase() === targetEmp
+        (d) => d.isEmployeeSpecific && (d.employeeName || '').trim() === targetEmp
       );
     }
     return deptDefinitions;
@@ -269,27 +233,11 @@ export function KpiEntryView({
         r.reportingPeriod === reportingPeriod &&
         r.reportingMonth === normalizedPeriodKeys.monthInt &&
         r.reportingQuarter === normalizedPeriodKeys.quarterInt &&
-        r.reportingYear === normalizedPeriodKeys.yearInt
+        r.reportingYear === normalizedPeriodKeys.yearInt &&
+        r.definitionId
       ) {
-        let def = r.definitionId ? defById.get(r.definitionId) : undefined;
-        if (!def) {
-          const recTitle = (r.kpiTitle || '').trim().toLowerCase();
-          const recEmp = (r.employeeName || '').trim().toLowerCase();
-          def = deptDefinitions.find(
-            (candidate) =>
-              candidate.title.trim().toLowerCase() === recTitle &&
-              Boolean(candidate.isEmployeeSpecific) === Boolean(r.isEmployeeSpecific) &&
-              (candidate.isEmployeeSpecific
-                ? (candidate.employeeName || '').trim().toLowerCase() === recEmp
-                : true)
-          );
-        }
+        const def = defById.get(r.definitionId);
         if (!def) return;
-
-        // Only treat an existing record as updatable when required immutable rule fields exist
-        if (!r.id || !r.createdAt) {
-          return;
-        }
 
         // For employee-specific KPIs, ensure the existing record belongs to the same employee
         // and satisfies Firestore rule permissions before treating it as updatable.
@@ -302,14 +250,14 @@ export function KpiEntryView({
           if (
             !isSuperAdmin &&
             (isDeptEmployeeScoped || (isDeptEmployeeEditor && editableEmployees.length > 0)) &&
-            !permissionEditableSet.has(r.employeeName || '')
+            !editableEmployees.includes(r.employeeName || '')
           ) {
             return;
           }
         }
 
-        if (!map.has(def.id)) {
-          map.set(def.id, r);
+        if (!map.has(r.definitionId)) {
+          map.set(r.definitionId, r);
         }
       }
     });
@@ -323,8 +271,7 @@ export function KpiEntryView({
     isSuperAdmin,
     isDeptEmployeeScoped,
     isDeptEmployeeEditor,
-    editableEmployees.length,
-    permissionEditableSet,
+    editableEmployees,
   ]);
 
   // Sync form inputs without overwriting in-flight edits or user-modified fields
@@ -354,30 +301,13 @@ export function KpiEntryView({
       });
       return map;
     });
-  }, [deptDefinitions, existingRecordsByDefId, editingRecord, syncVersion]);
+  }, [deptDefinitions, existingRecordsByDefId, editingRecord]);
 
   const hiddenDirtyDefs = useMemo(() => {
     void dirtyCountVersion;
     const visibleIds = new Set(visibleDefinitions.map((d) => d.id));
     return deptDefinitions.filter((d) => dirtyDefIdsRef.current.has(d.id) && !visibleIds.has(d.id));
   }, [deptDefinitions, visibleDefinitions, dirtyCountVersion]);
-
-  const employeeStatusSummary = useMemo(() => {
-    void dirtyCountVersion;
-    return departmentEmployees.map((emp) => {
-      const defs = deptDefinitions.filter(
-        (d) => d.isEmployeeSpecific && (d.employeeName || '').trim() === emp.name
-      );
-      const savedCount = defs.filter((d) => existingRecordsByDefId.has(d.id)).length;
-      const dirtyCount = defs.filter((d) => dirtyDefIdsRef.current.has(d.id)).length;
-      return {
-        name: emp.name,
-        totalCount: defs.length,
-        savedCount,
-        dirtyCount,
-      };
-    });
-  }, [departmentEmployees, deptDefinitions, existingRecordsByDefId, dirtyCountVersion]);
 
   const isPeriodLocked = useMemo(() => {
     return reportingPeriods.some(
@@ -410,16 +340,8 @@ export function KpiEntryView({
     setSuccessMsg(null);
 
     if (!user) return;
-    if (!departmentId || !editableDepartments.some((d) => d.id === departmentId)) {
-      setErrorMsg('Please select a valid editable department.');
-      return;
-    }
-    if (
-      !Number.isInteger(normalizedPeriodKeys.yearInt) ||
-      normalizedPeriodKeys.yearInt < 2000 ||
-      normalizedPeriodKeys.yearInt > 2100
-    ) {
-      setErrorMsg('Please enter a valid reporting year between 2000 and 2100.');
+    if (!departmentId) {
+      setErrorMsg('Please select a department.');
       return;
     }
     if (isPeriodLocked && !isSuperAdmin) {
@@ -439,24 +361,18 @@ export function KpiEntryView({
     for (const def of defsToSubmit) {
       const entry = formDataMap[def.id];
       const rawPct = entry?.pct ?? '100';
-      const trimmedPct = rawPct.trim();
-      const pctNum = trimmedPct === '' ? Number.NaN : Number(trimmedPct);
-      if (!Number.isFinite(pctNum) || pctNum < 0 || pctNum > 10000) {
+      const pctNum = rawPct.trim() === '' ? Number.NaN : Number(rawPct);
+      if (Number.isNaN(pctNum) || pctNum < 0) {
         setErrorMsg(
-          `Invalid percentage (${rawPct || 'empty'}) for KPI "${def.title}"${
+          `Invalid percentage for KPI "${def.title}"${
             def.isEmployeeSpecific && def.employeeName ? ` (${def.employeeName})` : ''
-          }. Value must be between 0 and 10000.`
+          }.`
         );
         return;
       }
     }
 
     const deptObj = editableDepartments.find((d) => d.id === departmentId);
-    const resolvedDeptName =
-      deptObj?.name && deptObj.name.trim().length >= 2
-        ? deptObj.name.trim()
-        : defsToSubmit[0]?.departmentName?.trim() || 'Department';
-
     const actor = {
       uid: user.uid,
       email: user.email || '',
@@ -474,13 +390,11 @@ export function KpiEntryView({
       let createdCount = 0;
       let updatedCount = 0;
       const succeededIds: string[] = [];
-      const savedEmpNames = new Set<string>();
       const failures: { label: string; reason: string }[] = [];
 
       const saveSingleDef = async (def: KpiDefinition) => {
         const entry = formDataMap[def.id];
-        const rawPct = (entry?.pct ?? '100').trim();
-        const pctNum = Number(rawPct === '' ? '100' : rawPct);
+        const pctNum = Number((entry?.pct ?? '100').trim() || '100');
 
         let resolvedEmployeeName = (def.employeeName || '').trim();
         if (
@@ -496,7 +410,7 @@ export function KpiEntryView({
 
         const payload = {
           departmentId,
-          departmentName: resolvedDeptName,
+          departmentName: deptObj?.name || 'Department',
           definitionId: def.id,
           kpiTitle: def.title,
           kpiDescription: def.description || def.title,
@@ -524,10 +438,7 @@ export function KpiEntryView({
           (!def.isEmployeeSpecific ||
             (editingRecord.isEmployeeSpecific &&
               (editingRecord.employeeName || '').trim().toLowerCase() ===
-                resolvedEmployeeName.toLowerCase())) &&
-          (isSuperAdmin ||
-            !(isDeptEmployeeScoped || (isDeptEmployeeEditor && editableEmployees.length > 0)) ||
-            permissionEditableSet.has(editingRecord.employeeName || ''))
+                resolvedEmployeeName.toLowerCase()))
             ? editingRecord
             : null;
 
@@ -542,9 +453,6 @@ export function KpiEntryView({
           createdCount += 1;
         }
         succeededIds.push(def.id);
-        if (def.isEmployeeSpecific && resolvedEmployeeName) {
-          savedEmpNames.add(resolvedEmployeeName.trim());
-        }
       };
 
       const batchSize = 5;
@@ -559,7 +467,7 @@ export function KpiEntryView({
                 def.isEmployeeSpecific && def.employeeName ? ` (${def.employeeName.trim()})` : '';
               failures.push({
                 label: `${def.title}${empLabel}`,
-                reason: extractErrorMessage(err, 'Unable to save KPI record.', permission?.role),
+                reason: extractErrorMessage(err, 'Unable to save KPI record.'),
               });
             }
           })
@@ -574,23 +482,18 @@ export function KpiEntryView({
       const summaryParts: string[] = [];
       if (createdCount > 0) summaryParts.push(`${createdCount} created`);
       if (updatedCount > 0) summaryParts.push(`${updatedCount} updated`);
-      const empSummary =
-        savedEmpNames.size > 0
-          ? ` [Employees: ${Array.from(savedEmpNames).join(', ')}]`
-          : '';
 
       if (failures.length === 0) {
         setSuccessMsg(
-          `Successfully saved ${succeededIds.length} KPI record(s) ${scopeDesc} (${summaryParts.join(', ')}) for ${reportingPeriod} (${reportingYear})${empSummary}.`
+          `Successfully saved ${succeededIds.length} KPI record(s) ${scopeDesc} (${summaryParts.join(', ')}) for ${reportingPeriod} (${reportingYear}).`
         );
-        // Only auto-navigate back when finishing an explicit single-record edit modal/route
-        if (editingRecord && onFinished) {
+        if (onFinished) {
           finishTimerRef.current = window.setTimeout(onFinished, 1200);
         }
       } else {
         if (succeededIds.length > 0) {
           setSuccessMsg(
-            `Saved ${succeededIds.length} of ${defsToSubmit.length} KPI record(s) (${summaryParts.join(', ')})${empSummary}.`
+            `Saved ${succeededIds.length} of ${defsToSubmit.length} KPI record(s) (${summaryParts.join(', ')}).`
           );
         }
         const failurePreview = failures
@@ -605,23 +508,11 @@ export function KpiEntryView({
     } finally {
       submittingRef.current = false;
       setSubmitting(false);
-      setSyncVersion((v) => v + 1);
     }
   };
 
-  // Primary submit saves visible KPIs PLUS any modified KPIs from other employee/scope tabs so no edits are lost
   const handleSubmitAll = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (hiddenDirtyDefs.length > 0) {
-      const mergedMap = new Map<string, KpiDefinition>();
-      hiddenDirtyDefs.forEach((d) => mergedMap.set(d.id, d));
-      visibleDefinitions.forEach((d) => mergedMap.set(d.id, d));
-      await submitDefinitionsList(
-        Array.from(mergedMap.values()),
-        'across edited & current KPIs'
-      );
-      return;
-    }
     const scopeLabel = selectedEmployeeName
       ? `for ${selectedEmployeeName}`
       : selectedScope === 'general'
@@ -630,13 +521,14 @@ export function KpiEntryView({
     await submitDefinitionsList(visibleDefinitions, scopeLabel);
   };
 
-  const handleSubmitOnlyCurrentScope = async () => {
-    const scopeLabel = selectedEmployeeName
-      ? `for ${selectedEmployeeName}`
-      : selectedScope === 'general'
-        ? '(Department General KPIs)'
-        : 'department KPIs';
-    await submitDefinitionsList(visibleDefinitions, scopeLabel);
+  const handleSubmitVisibleAndEdited = async () => {
+    const mergedMap = new Map<string, KpiDefinition>();
+    visibleDefinitions.forEach((d) => mergedMap.set(d.id, d));
+    hiddenDirtyDefs.forEach((d) => mergedMap.set(d.id, d));
+    await submitDefinitionsList(
+      Array.from(mergedMap.values()),
+      'across edited & selected department KPIs'
+    );
   };
 
   if (editableDepartments.length === 0) {
@@ -649,40 +541,6 @@ export function KpiEntryView({
       </div>
     );
   }
-
-  const totalPendingSubmitCount =
-    hiddenDirtyDefs.length > 0
-      ? new Set([...visibleDefinitions.map((d) => d.id), ...hiddenDirtyDefs.map((d) => d.id)]).size
-      : visibleDefinitions.length;
-
-  const renderStatusBanners = () => (
-    <>
-      {errorMsg && (
-        <div className="p-4 rounded-xl bg-rose-50 border border-rose-200 text-sm text-rose-700 flex items-start gap-2.5">
-          <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-          <span>{errorMsg}</span>
-        </div>
-      )}
-
-      {successMsg && (
-        <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 text-sm text-emerald-700 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-          <div className="flex items-start gap-2.5">
-            <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
-            <span>{successMsg}</span>
-          </div>
-          {onFinished && !editingRecord && (
-            <button
-              type="button"
-              onClick={onFinished}
-              className="px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold shrink-0 cursor-pointer transition-colors"
-            >
-              View Overview
-            </button>
-          )}
-        </div>
-      )}
-    </>
-  );
 
   return (
     <div className="max-w-4xl space-y-6">
@@ -697,7 +555,18 @@ export function KpiEntryView({
         </div>
       </div>
 
-      {renderStatusBanners()}
+      {errorMsg && (
+        <div className="p-4 rounded-xl bg-rose-50 border border-rose-200 text-sm text-rose-700">
+          {errorMsg}
+        </div>
+      )}
+
+      {successMsg && (
+        <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 text-sm text-emerald-700 flex items-center gap-2.5">
+          <CheckCircle2 className="w-4 h-4 shrink-0" />
+          <span>{successMsg}</span>
+        </div>
+      )}
 
       {isPeriodLocked && (
         <div className="p-4 rounded-xl bg-amber-50 border border-amber-200 text-sm text-amber-800 flex items-center gap-2.5">
@@ -709,7 +578,7 @@ export function KpiEntryView({
         </div>
       )}
 
-      <form onSubmit={handleSubmitAll} noValidate className="space-y-6">
+      <form onSubmit={handleSubmitAll} className="space-y-6">
         {/* Department, Scope/Employee & Period Selector Header */}
         <div className="bg-[#EEF2F7] border border-slate-300/80 rounded-xl p-6 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 shadow-xs">
           <div>
@@ -832,67 +701,6 @@ export function KpiEntryView({
           </div>
         </div>
 
-        {/* Employee Quick-Switch & Save Status Strip */}
-        {departmentEmployees.length > 1 && (
-          <div className="bg-[#EEF2F7] border border-slate-300/80 rounded-xl px-4 py-3 shadow-xs space-y-2">
-            <div className="flex items-center justify-between gap-2 text-xs font-semibold text-slate-700">
-              <div className="flex items-center gap-1.5">
-                <Users className="w-3.5 h-3.5 text-indigo-700" />
-                <span>Employees in Selected Period ({departmentEmployees.length})</span>
-              </div>
-              <span className="text-[11px] font-normal text-slate-500">
-                Click any employee to focus, or select &quot;All&quot; to submit together
-              </span>
-            </div>
-            <div className="flex flex-wrap gap-1.5">
-              <button
-                type="button"
-                onClick={() => setSelectedScope('all')}
-                className={`px-2.5 py-1 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
-                  selectedScope === 'all'
-                    ? 'bg-slate-900 text-[#FACC15] border-slate-900'
-                    : 'bg-[#F5F7FA] text-slate-700 border-slate-300 hover:border-amber-500'
-                }`}
-              >
-                All ({deptDefinitions.length})
-              </button>
-              {employeeStatusSummary.map((emp) => {
-                const isSelected = selectedScope === `emp:${emp.name}`;
-                const allSaved = emp.savedCount === emp.totalCount && emp.totalCount > 0;
-                return (
-                  <button
-                    key={emp.name}
-                    type="button"
-                    onClick={() => setSelectedScope(`emp:${emp.name}`)}
-                    className={`px-2.5 py-1 rounded-lg text-xs font-medium border transition-colors cursor-pointer flex items-center gap-1.5 ${
-                      isSelected
-                        ? 'bg-[#FACC15] text-slate-950 border-amber-500 font-semibold'
-                        : 'bg-[#F5F7FA] text-slate-800 border-slate-300 hover:border-amber-500'
-                    }`}
-                  >
-                    <span>{emp.name}</span>
-                    <span
-                      className={`text-[10px] font-mono-tabular px-1.5 py-0.2 rounded ${
-                        allSaved
-                          ? 'bg-emerald-500/15 text-emerald-800'
-                          : 'bg-slate-200 text-slate-700'
-                      }`}
-                    >
-                      {emp.savedCount}/{emp.totalCount}
-                    </span>
-                    {emp.dirtyCount > 0 && (
-                      <span
-                        title={`${emp.dirtyCount} unsaved edit(s)`}
-                        className="w-1.5 h-1.5 rounded-full bg-amber-600 inline-block"
-                      />
-                    )}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        )}
-
         {/* Master KPIs List for Achievement Entry */}
         <div className="bg-[#EEF2F7] border border-slate-300/80 rounded-xl overflow-hidden shadow-xs">
           <div className="px-6 py-4 border-b border-slate-300/80 flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-[#E2E8F1]">
@@ -911,107 +719,65 @@ export function KpiEntryView({
             </div>
             <span className="text-xs text-slate-500">
               {selectedEmployeeName
-                ? `Showing KPIs assigned to ${selectedEmployeeName}`
+                ? `Submitting only KPIs assigned to ${selectedEmployeeName}`
                 : 'Enter percentage achieved for each KPI'}
             </span>
           </div>
 
           <div className="divide-y divide-slate-200/80">
-            {visibleDefinitions.map((def, idx) => {
+            {visibleDefinitions.map((def) => {
               const currentPct = formDataMap[def.id]?.pct ?? '100';
               const numVal = Number(currentPct);
               const status = classifyKpiStatus(Number.isNaN(numVal) ? 0 : numVal, settings);
               const stPalette = getStatusColor(status);
-              const existingRec = existingRecordsByDefId.get(def.id);
-              const currentGroupKey = def.isEmployeeSpecific && def.employeeName?.trim()
-                ? `emp:${def.employeeName.trim()}`
-                : 'general';
-              const prevDef = idx > 0 ? visibleDefinitions[idx - 1] : null;
-              const prevGroupKey = prevDef
-                ? prevDef.isEmployeeSpecific && prevDef.employeeName?.trim()
-                  ? `emp:${prevDef.employeeName.trim()}`
-                  : 'general'
-                : null;
-              const showGroupHeader =
-                selectedScope === 'all' &&
-                currentGroupKey !== prevGroupKey &&
-                (departmentEmployees.length > 0 || generalKpiCount > 0);
 
               return (
-                <React.Fragment key={def.id}>
-                  {showGroupHeader && (
-                    <div className="px-6 py-2.5 bg-[#E7EDF5] border-y border-slate-300/70 flex items-center justify-between">
-                      <span className="text-xs font-bold text-slate-800 font-display">
-                        {currentGroupKey === 'general'
-                          ? 'Department General KPIs'
-                          : `Employee: ${currentGroupKey.slice(4)}`}
+                <div key={def.id} className="p-6 flex flex-col md:flex-row md:items-center justify-between gap-6 hover:bg-[#E5EBF3] transition-colors">
+                  <div className="space-y-1.5 max-w-md">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="text-sm font-bold text-slate-900 font-display">{def.title}</span>
+                      <span className="text-[11px] px-2 py-0.5 rounded-md bg-[#E2E8F1] border border-slate-300 text-slate-700 font-medium">
+                        {def.categoryName}
                       </span>
-                      <span className="text-[11px] font-medium text-slate-500">
-                        {
-                          visibleDefinitions.filter((cand) => {
-                            const candKey =
-                              cand.isEmployeeSpecific && cand.employeeName?.trim()
-                                ? `emp:${cand.employeeName.trim()}`
-                                : 'general';
-                            return candKey === currentGroupKey;
-                          }).length
-                        }{' '}
-                        KPI(s)
-                      </span>
-                    </div>
-                  )}
-
-                  <div className="p-6 flex flex-col md:flex-row md:items-center justify-between gap-6 hover:bg-[#E5EBF3] transition-colors">
-                    <div className="space-y-1.5 max-w-md">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span className="text-sm font-bold text-slate-900 font-display">{def.title}</span>
-                        <span className="text-[11px] px-2 py-0.5 rounded-md bg-[#E2E8F1] border border-slate-300 text-slate-700 font-medium">
-                          {def.categoryName}
+                      {def.isEmployeeSpecific && def.employeeName && (
+                        <span className="text-[10px] px-2 py-0.5 rounded-md bg-indigo-500/15 border border-indigo-500/30 text-indigo-800 font-semibold">
+                          Employee: {def.employeeName}
                         </span>
-                        {def.isEmployeeSpecific && def.employeeName && (
-                          <span className="text-[10px] px-2 py-0.5 rounded-md bg-indigo-500/15 border border-indigo-500/30 text-indigo-800 font-semibold">
-                            Employee: {def.employeeName}
-                          </span>
-                        )}
-                        {existingRec && (
-                          <span className="text-[10px] px-2 py-0.5 rounded-md bg-emerald-500/15 border border-emerald-500/30 text-emerald-800 font-semibold">
-                            Saved ({existingRec.achievementPct}%)
-                          </span>
-                        )}
+                      )}
+                    </div>
+                    <p className="text-xs text-slate-600 leading-relaxed">
+                      {def.description || 'Standard departmental performance target.'}
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-4 shrink-0">
+                    <div className="w-36">
+                      <label className="block text-[11px] font-medium text-slate-600 mb-1">Achievement (%)</label>
+                      <div className="relative">
+                        <input
+                          type="number"
+                          step="any"
+                          min="0"
+                          max="1000"
+                          required
+                          value={currentPct}
+                          onChange={(e) => handleInputChange(def.id, 'pct', e.target.value)}
+                          className="w-full bg-[#F5F7FA] border border-slate-300 rounded-lg pl-3 pr-8 py-2 text-sm text-slate-900 font-mono-tabular focus:outline-none focus:border-amber-500 focus:ring-2 focus:ring-amber-400/20"
+                        />
+                        <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs text-slate-500 font-mono-tabular">
+                          %
+                        </span>
                       </div>
-                      <p className="text-xs text-slate-600 leading-relaxed">
-                        {def.description || 'Standard departmental performance target.'}
-                      </p>
                     </div>
 
-                    <div className="flex items-center gap-4 shrink-0">
-                      <div className="w-36">
-                        <label className="block text-[11px] font-medium text-slate-600 mb-1">Achievement (%)</label>
-                        <div className="relative">
-                          <input
-                            type="number"
-                            step="any"
-                            min="0"
-                            max="10000"
-                            value={currentPct}
-                            onChange={(e) => handleInputChange(def.id, 'pct', e.target.value)}
-                            className="w-full bg-[#F5F7FA] border border-slate-300 rounded-lg pl-3 pr-8 py-2 text-sm text-slate-900 font-mono-tabular focus:outline-none focus:border-amber-500 focus:ring-2 focus:ring-amber-400/20"
-                          />
-                          <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs text-slate-500 font-mono-tabular">
-                            %
-                          </span>
-                        </div>
-                      </div>
-
-                      <div className="w-32 hidden sm:block">
-                        <label className="block text-[11px] font-medium text-slate-600 mb-1">Classification</label>
-                        <div className={`text-xs font-semibold px-2.5 py-2 rounded-lg border ${stPalette.text} ${stPalette.bg} ${stPalette.border}`}>
-                          {status}
-                        </div>
+                    <div className="w-32 hidden sm:block">
+                      <label className="block text-[11px] font-medium text-slate-600 mb-1">Classification</label>
+                      <div className={`text-xs font-semibold px-2.5 py-2 rounded-lg border ${stPalette.text} ${stPalette.bg} ${stPalette.border}`}>
+                        {status}
                       </div>
                     </div>
                   </div>
-                </React.Fragment>
+                </div>
               );
             })}
 
@@ -1032,49 +798,40 @@ export function KpiEntryView({
           </div>
 
           {visibleDefinitions.length > 0 && (
-            <div className="px-6 py-4 bg-[#E2E8F1] border-t border-slate-300/80 space-y-3">
-              {(errorMsg || successMsg) && renderStatusBanners()}
-
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                {hiddenDirtyDefs.length > 0 ? (
-                  <div className="text-xs text-amber-800 font-medium">
-                    Including {hiddenDirtyDefs.length} edited KPI(s) from other employee/scope tabs so nothing is lost.
-                  </div>
-                ) : (
-                  <div className="text-xs text-slate-600">
-                    {selectedEmployeeName
-                      ? `Submitting KPIs for ${selectedEmployeeName} (${visibleDefinitions.length})`
-                      : `Ready to submit ${visibleDefinitions.length} KPI record(s)`}
-                  </div>
-                )}
-
-                <div className="flex flex-wrap items-center justify-end gap-2.5">
-                  {hiddenDirtyDefs.length > 0 && selectedEmployeeName && (
-                    <button
-                      type="button"
-                      onClick={handleSubmitOnlyCurrentScope}
-                      disabled={submitting || (isPeriodLocked && !isSuperAdmin)}
-                      className="px-4 py-3 rounded-lg bg-[#F5F7FA] hover:bg-slate-200 border border-slate-300 text-slate-800 font-semibold text-xs sm:text-sm transition-colors disabled:opacity-50 cursor-pointer"
-                    >
-                      {`Only ${selectedEmployeeName} (${visibleDefinitions.length})`}
-                    </button>
-                  )}
+            <div className="px-6 py-4 bg-[#E2E8F1] border-t border-slate-300/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              {hiddenDirtyDefs.length > 0 ? (
+                <div className="text-xs text-amber-800 font-medium">
+                  {hiddenDirtyDefs.length} edited KPI(s) in another employee/scope are unsaved.
+                </div>
+              ) : (
+                <div />
+              )}
+              <div className="flex flex-wrap items-center justify-end gap-2.5">
+                {hiddenDirtyDefs.length > 0 && (
                   <button
-                    type="submit"
+                    type="button"
+                    onClick={handleSubmitVisibleAndEdited}
                     disabled={submitting || (isPeriodLocked && !isSuperAdmin)}
-                    className="px-6 py-3 rounded-lg bg-[#FACC15] hover:bg-amber-400 text-slate-950 font-semibold text-sm transition-colors disabled:opacity-50 cursor-pointer shadow-sm"
+                    className="px-4 py-3 rounded-lg bg-slate-900 hover:bg-slate-800 text-[#FACC15] font-semibold text-xs sm:text-sm transition-colors disabled:opacity-50 cursor-pointer shadow-sm"
                   >
                     {submitting
-                      ? 'Submitting KPI Records...'
-                      : hiddenDirtyDefs.length > 0
-                        ? `Submit All Edited + Current KPIs (${totalPendingSubmitCount})`
-                        : selectedEmployeeName
-                          ? `Submit KPIs for ${selectedEmployeeName} (${visibleDefinitions.length})`
-                          : selectedScope === 'general'
-                            ? `Submit Department General KPIs (${visibleDefinitions.length})`
-                            : `Submit All KPI Percentages (${visibleDefinitions.length})`}
+                      ? 'Submitting...'
+                      : `Submit All Edited + Current (${visibleDefinitions.length + hiddenDirtyDefs.length})`}
                   </button>
-                </div>
+                )}
+                <button
+                  type="submit"
+                  disabled={submitting || (isPeriodLocked && !isSuperAdmin)}
+                  className="px-6 py-3 rounded-lg bg-[#FACC15] hover:bg-amber-400 text-slate-950 font-semibold text-sm transition-colors disabled:opacity-50 cursor-pointer shadow-sm"
+                >
+                  {submitting
+                    ? 'Submitting KPI Records...'
+                    : selectedEmployeeName
+                      ? `Submit KPIs for ${selectedEmployeeName} (${visibleDefinitions.length})`
+                      : selectedScope === 'general'
+                        ? `Submit Department General KPIs (${visibleDefinitions.length})`
+                        : `Submit All KPI Percentages (${visibleDefinitions.length})`}
+                </button>
               </div>
             </div>
           )}

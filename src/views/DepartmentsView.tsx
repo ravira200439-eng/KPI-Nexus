@@ -164,9 +164,8 @@ export function DepartmentsView({ onNavigate, onQuickCreateForDept }: Department
       const matchesDef = (r: KpiRecord) =>
         r.definitionId === def.id ||
         (!r.definitionId &&
-          r.kpiTitle.trim().toLowerCase() === def.title.trim().toLowerCase() &&
-          (r.employeeName || '').trim().toLowerCase() ===
-            (def.employeeName || '').trim().toLowerCase());
+          r.kpiTitle === def.title &&
+          (r.employeeName || '').trim() === (def.employeeName || '').trim());
 
       // Primary match: exact current month
       let match = currentRecords.find(

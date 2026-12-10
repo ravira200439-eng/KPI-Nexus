@@ -89,12 +89,7 @@ service cloud.firestore {
     }
 
     function canViewDept(deptId) {
-      return hasGlobalRead() || (
-        hasActivePerm()
-        && ('departmentIds' in getPerm())
-        && getPerm().departmentIds is list
-        && deptId in getPerm().departmentIds
-      );
+      return hasGlobalRead() || (hasActivePerm() && deptId in getPerm().departmentIds);
     }
 
     function canEditDept(deptId) {
@@ -105,8 +100,6 @@ service cloud.firestore {
           || getPerm().role == 'dept_employee_editor'
           || getPerm().role == 'dept_employee_scoped'
         )
-        && ('departmentIds' in getPerm())
-        && getPerm().departmentIds is list
         && deptId in getPerm().departmentIds
       );
     }
@@ -136,7 +129,6 @@ service cloud.firestore {
         || (!isDeptEmployeeScoped() && (
           !isDeptEmployeeEditor()
           || !('editableEmployeeNames' in getPerm())
-          || !(getPerm().editableEmployeeNames is list)
           || getPerm().editableEmployeeNames.size() == 0
           || (
             ('isEmployeeSpecific' in data) && data.isEmployeeSpecific == true
@@ -397,15 +389,7 @@ service cloud.firestore {
 
     match /departments/{departmentId} {
       allow get: if isAuthorizedUser() && isValidId(departmentId) && canViewDept(departmentId);
-      allow list: if isAuthorizedUser() && (
-        hasGlobalRead()
-        || (
-          hasActivePerm()
-          && ('departmentIds' in getPerm())
-          && getPerm().departmentIds is list
-          && (resource.data.id in getPerm().departmentIds)
-        )
-      );
+      allow list: if isAuthorizedUser() && (hasGlobalRead() || (resource.data.id in getPerm().departmentIds));
       allow create: if isSuperAdmin()
         && isValidId(departmentId)
         && isValidDepartment(incoming())
@@ -426,16 +410,7 @@ service cloud.firestore {
 
     match /kpi_categories/{categoryId} {
       allow get: if isAuthorizedUser() && isValidId(categoryId) && (existing().scope == 'global' || canViewDept(existing().departmentId));
-      allow list: if isAuthorizedUser() && (
-        hasGlobalRead()
-        || resource.data.scope == 'global'
-        || (
-          hasActivePerm()
-          && ('departmentIds' in getPerm())
-          && getPerm().departmentIds is list
-          && (resource.data.departmentId in getPerm().departmentIds)
-        )
-      );
+      allow list: if isAuthorizedUser() && (hasGlobalRead() || resource.data.scope == 'global' || (resource.data.departmentId in getPerm().departmentIds));
       allow create: if isSuperAdmin()
         && isValidId(categoryId)
         && isValidKpiCategory(incoming())
@@ -464,17 +439,12 @@ service cloud.firestore {
         || (
           isDeptEmployeeScoped()
           && isScopedEmployeePermReady()
-          && ('departmentIds' in getPerm())
-          && getPerm().departmentIds is list
           && (resource.data.departmentId in getPerm().departmentIds)
           && resource.data.isEmployeeSpecific == true
           && (resource.data.employeeName in getPerm().editableEmployeeNames)
         )
         || (
           !isDeptEmployeeScoped()
-          && hasActivePerm()
-          && ('departmentIds' in getPerm())
-          && getPerm().departmentIds is list
           && (resource.data.departmentId in getPerm().departmentIds)
         )
       );
@@ -508,17 +478,12 @@ service cloud.firestore {
         || (
           isDeptEmployeeScoped()
           && isScopedEmployeePermReady()
-          && ('departmentIds' in getPerm())
-          && getPerm().departmentIds is list
           && (resource.data.departmentId in getPerm().departmentIds)
           && resource.data.isEmployeeSpecific == true
           && (resource.data.employeeName in getPerm().editableEmployeeNames)
         )
         || (
           !isDeptEmployeeScoped()
-          && hasActivePerm()
-          && ('departmentIds' in getPerm())
-          && getPerm().departmentIds is list
           && (resource.data.departmentId in getPerm().departmentIds)
         )
       );
@@ -595,13 +560,7 @@ service cloud.firestore {
       allow list: if isAuthorizedUser() && (
         hasGlobalRead()
         || resource.data.departmentId == ''
-        || (
-          !isDeptEmployeeScoped()
-          && hasActivePerm()
-          && ('departmentIds' in getPerm())
-          && getPerm().departmentIds is list
-          && (resource.data.departmentId in getPerm().departmentIds)
-        )
+        || (!isDeptEmployeeScoped() && (resource.data.departmentId in getPerm().departmentIds))
       );
       allow create: if isAuthorizedUser()
         && isValidId(notificationId)
