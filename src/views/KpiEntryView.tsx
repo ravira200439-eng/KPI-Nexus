@@ -17,11 +17,18 @@ interface KpiEntryViewProps {
   onFinished?: () => void;
 }
 
-function extractErrorMessage(err: unknown, fallback: string): string {
+function extractErrorMessage(err: unknown, fallback: string, role?: string | null): string {
   if (!(err instanceof Error)) return fallback;
   try {
     const parsed = JSON.parse(err.message);
-    if (parsed && typeof parsed.error === 'string') return parsed.error;
+    if (parsed && typeof parsed.error === 'string') {
+      const ctxParts: string[] = [];
+      if (parsed.operationType) ctxParts.push(String(parsed.operationType));
+      if (parsed.path) ctxParts.push(String(parsed.path));
+      if (role) ctxParts.push(`role:${role}`);
+      const ctxSuffix = ctxParts.length > 0 ? ` [${ctxParts.join(' · ')}]` : '';
+      return `${parsed.error}${ctxSuffix}`;
+    }
   } catch {
     // Plain error message
   }
@@ -278,6 +285,11 @@ export function KpiEntryView({
           );
         }
         if (!def) return;
+
+        // Only treat an existing record as updatable when required immutable rule fields exist
+        if (!r.id || !r.createdAt) {
+          return;
+        }
 
         // For employee-specific KPIs, ensure the existing record belongs to the same employee
         // and satisfies Firestore rule permissions before treating it as updatable.
@@ -547,7 +559,7 @@ export function KpiEntryView({
                 def.isEmployeeSpecific && def.employeeName ? ` (${def.employeeName.trim()})` : '';
               failures.push({
                 label: `${def.title}${empLabel}`,
-                reason: extractErrorMessage(err, 'Unable to save KPI record.'),
+                reason: extractErrorMessage(err, 'Unable to save KPI record.', permission?.role),
               });
             }
           })
