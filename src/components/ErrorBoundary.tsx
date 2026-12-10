@@ -1,5 +1,7 @@
 import React from 'react';
-import { AlertOctagon, RefreshCw } from 'lucide-react';
+import { AlertOctagon, LogOut, RefreshCw } from 'lucide-react';
+import { signOut } from 'firebase/auth';
+import { auth } from '../lib/firebase';
 
 interface State {
   hasError: boolean;
@@ -25,6 +27,15 @@ export class ErrorBoundary extends React.Component<{ children: React.ReactNode }
     return { hasError: true, message: readable };
   }
 
+  handleSwitchAccount = async () => {
+    try {
+      await signOut(auth);
+    } catch {
+      // proceed with reload even if signOut fails
+    }
+    window.location.reload();
+  };
+
   render() {
     if (this.state.hasError) {
       return (
@@ -41,14 +52,24 @@ export class ErrorBoundary extends React.Component<{ children: React.ReactNode }
                 {this.state.message}
               </p>
             </div>
-            <button
-              type="button"
-              onClick={() => window.location.reload()}
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-[#FACC15] hover:bg-amber-400 text-slate-950 text-sm font-semibold transition-colors cursor-pointer shadow-xs"
-            >
-              <RefreshCw className="w-4 h-4" />
-              Reload Application
-            </button>
+            <div className="flex flex-wrap items-center gap-3">
+              <button
+                type="button"
+                onClick={() => window.location.reload()}
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-[#FACC15] hover:bg-amber-400 text-slate-950 text-sm font-semibold transition-colors cursor-pointer shadow-xs"
+              >
+                <RefreshCw className="w-4 h-4" />
+                Reload Application
+              </button>
+              <button
+                type="button"
+                onClick={this.handleSwitchAccount}
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-zinc-100 text-sm font-semibold transition-colors cursor-pointer shadow-xs"
+              >
+                <LogOut className="w-4 h-4" />
+                Sign Out / Switch Account
+              </button>
+            </div>
           </div>
         </div>
       );

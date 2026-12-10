@@ -11,6 +11,7 @@
         "description": { "type": "string", "maxLength": 500 },
         "headName": { "type": "string", "maxLength": 120 },
         "headEmail": { "type": "string", "maxLength": 120 },
+        "employees": { "type": "array", "description": "Optional list of additional employees assigned to the department." },
         "isActive": { "type": "boolean" },
         "createdBy": { "type": "string", "maxLength": 128 },
         "createdAt": { "type": "string", "format": "date-time" },

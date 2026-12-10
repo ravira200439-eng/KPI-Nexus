@@ -29,7 +29,13 @@ import {
   upsertUserPermission,
 } from '../../lib/firestoreService';
 import { formatTimestamp, isValidEmail, MONTH_NAMES, ROLE_LABELS } from '../../lib/kpiMath';
-import type { Department, NavSection, UserPermission, UserRole } from '../../types/kpi';
+import type {
+  Department,
+  DepartmentEmployee,
+  NavSection,
+  UserPermission,
+  UserRole,
+} from '../../types/kpi';
 
 // ============================================================================
 // 1. Admin Portal Dashboard
@@ -311,8 +317,59 @@ export function UserManagementView() {
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [permToRemove, setPermToRemove] = useState<UserPermission | null>(null);
 
+  const allDeptEmployeeEntries = useMemo(() => {
+    const list: Array<{
+      key: string;
+      name: string;
+      email: string;
+      designation: string;
+      deptId: string;
+      deptCode: string;
+      deptName: string;
+    }> = [];
+    departments.forEach((d) => {
+      (d.employees || []).forEach((emp) => {
+        const name = (emp.name || '').trim();
+        if (!name) return;
+        list.push({
+          key: `${d.id}::${name.toLowerCase()}`,
+          name,
+          email: (emp.email || '').trim().toLowerCase(),
+          designation: (emp.designation || '').trim(),
+          deptId: d.id,
+          deptCode: d.code,
+          deptName: d.name,
+        });
+      });
+    });
+    return list.sort((a, b) => a.name.localeCompare(b.name));
+  }, [departments]);
+
+  const deptEmployeeMetaByName = useMemo(() => {
+    const map = new Map<string, { email: string; designation: string }>();
+    const activeEntries =
+      selectedDepts.length === 0
+        ? allDeptEmployeeEntries
+        : allDeptEmployeeEntries.filter((e) => selectedDepts.includes(e.deptId));
+    activeEntries.forEach((e) => {
+      const k = e.name.toLowerCase();
+      if (!map.has(k)) {
+        map.set(k, { email: e.email, designation: e.designation });
+      }
+    });
+    return map;
+  }, [allDeptEmployeeEntries, selectedDepts]);
+
   const employeesInSelectedDepts = useMemo(() => {
     const names = new Set<string>();
+    departments.forEach((d) => {
+      if (selectedDepts.length === 0 || selectedDepts.includes(d.id)) {
+        (d.employees || []).forEach((emp) => {
+          const name = (emp.name || '').trim();
+          if (name) names.add(name);
+        });
+      }
+    });
     definitions.forEach((def) => {
       if (
         def.isEmployeeSpecific &&
@@ -332,7 +389,7 @@ export function UserManagementView() {
       }
     });
     return Array.from(names).sort((a, b) => a.localeCompare(b));
-  }, [definitions, records, selectedDepts]);
+  }, [departments, definitions, records, selectedDepts]);
 
   const availableEmployees = useMemo(() => {
     const names = new Set<string>([...selectedEmployees, ...employeesInSelectedDepts]);
@@ -363,6 +420,21 @@ export function UserManagementView() {
     setNotes(p.notes || '');
     setErrorMsg(null);
     setSuccessMsg(null);
+  };
+
+  const handleQuickFillFromDeptEmployee = (entryKey: string) => {
+    if (!entryKey) return;
+    const found = allDeptEmployeeEntries.find((e) => e.key === entryKey);
+    if (!found) return;
+    setDisplayName(found.name);
+    if (found.email && !editingPerm) {
+      setEmail(found.email);
+    }
+    setSelectedDepts((prev) => (prev.includes(found.deptId) ? prev : [...prev, found.deptId]));
+    setSelectedEmployees((prev) => (prev.includes(found.name) ? prev : [...prev, found.name]));
+    if (found.designation && !notes.trim()) {
+      setNotes(found.designation);
+    }
   };
 
   const toggleDept = (id: string) => {
@@ -422,7 +494,10 @@ export function UserManagementView() {
       setErrorMsg('Please assign at least one department for this role.');
       return;
     }
-    const cleanEmployees = canonicalizeEmployees(selectedEmployees);
+    const pendingCustom = customEmployeeInput.trim().slice(0, 100);
+    const cleanEmployees = canonicalizeEmployees(
+      pendingCustom ? [...selectedEmployees, pendingCustom] : selectedEmployees
+    );
     if (role === 'dept_employee_scoped' && cleanEmployees.length === 0) {
       setErrorMsg(
         'Please select at least one relevant employee whose KPIs this user is allowed to view and edit.'
@@ -548,6 +623,32 @@ export function UserManagementView() {
             )}
           </div>
 
+          {!editingPerm && allDeptEmployeeEntries.length > 0 && (
+            <div className="p-3 rounded-lg bg-[#E2E8F1] border border-slate-300/80 space-y-1.5">
+              <label
+                htmlFor="quick-fill-dept-employee"
+                className="block text-[11px] font-semibold text-slate-700"
+              >
+                Quick-Fill from Department Employee Directory
+              </label>
+              <select
+                id="quick-fill-dept-employee"
+                value=""
+                onChange={(e) => handleQuickFillFromDeptEmployee(e.target.value)}
+                className="w-full bg-[#F5F7FA] border border-slate-300 rounded-lg px-3 py-2 text-xs text-slate-900 focus:outline-none focus:border-amber-500"
+              >
+                <option value="">Select department employee to auto-fill...</option>
+                {allDeptEmployeeEntries.map((emp) => (
+                  <option key={emp.key} value={emp.key}>
+                    {emp.name}
+                    {emp.designation ? ` (${emp.designation})` : ''} · {emp.deptCode}
+                    {emp.email ? ` · ${emp.email}` : ''}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
           <div>
             <label className="block text-xs font-semibold text-slate-700 mb-1.5">
               Gmail / Google Account Email *
@@ -671,20 +772,30 @@ export function UserManagementView() {
                   : 'Select specific employee(s) to restrict edits strictly to their KPIs, or leave unselected to allow editing all KPIs in the assigned department(s).'}
               </p>
               <div className="max-h-36 overflow-y-auto space-y-1.5 p-2.5 rounded-lg bg-[#E2E8F1] border border-slate-300/80">
-                {availableEmployees.map((emp) => (
-                  <label key={emp} className="flex items-center gap-2.5 text-xs text-slate-800 cursor-pointer py-0.5">
-                    <input
-                      type="checkbox"
-                      checked={selectedEmployees.includes(emp)}
-                      onChange={() => toggleEmployee(emp)}
-                      className="accent-amber-500"
-                    />
-                    <span>{emp}</span>
-                  </label>
-                ))}
+                {availableEmployees.map((emp) => {
+                  const meta = deptEmployeeMetaByName.get(emp.toLowerCase());
+                  return (
+                    <label key={emp} className="flex items-start gap-2.5 text-xs text-slate-800 cursor-pointer py-0.5">
+                      <input
+                        type="checkbox"
+                        checked={selectedEmployees.includes(emp)}
+                        onChange={() => toggleEmployee(emp)}
+                        className="accent-amber-500 mt-0.5"
+                      />
+                      <span className="leading-snug">
+                        <span className="font-medium">{emp}</span>
+                        {meta && (meta.designation || meta.email) && (
+                          <span className="text-[11px] text-slate-500 ml-1.5">
+                            {[meta.designation, meta.email].filter(Boolean).join(' · ')}
+                          </span>
+                        )}
+                      </span>
+                    </label>
+                  );
+                })}
                 {availableEmployees.length === 0 && (
                   <div className="text-[11px] text-slate-500">
-                    No employee-specific KPIs configured in selected department(s) yet. Add an employee name below if needed.
+                    No employees configured in selected department(s) yet. Add them in Department Management or type a name below.
                   </div>
                 )}
               </div>
@@ -889,11 +1000,13 @@ export function DepartmentManagementView() {
   const [description, setDescription] = useState('');
   const [headName, setHeadName] = useState('');
   const [headEmail, setHeadEmail] = useState('');
+  const [employees, setEmployees] = useState<DepartmentEmployee[]>([]);
   const [isActive, setIsActive] = useState(true);
   const [editingDept, setEditingDept] = useState<Department | null>(null);
   const [deptToDelete, setDeptToDelete] = useState<Department | null>(null);
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
   const resetForm = () => {
     setName('');
@@ -901,6 +1014,7 @@ export function DepartmentManagementView() {
     setDescription('');
     setHeadName('');
     setHeadEmail('');
+    setEmployees([]);
     setIsActive(true);
     setEditingDept(null);
   };
@@ -912,13 +1026,70 @@ export function DepartmentManagementView() {
     setDescription(d.description);
     setHeadName(d.headName);
     setHeadEmail(d.headEmail);
+    setEmployees(
+      (d.employees || []).map((emp) => ({
+        name: emp.name || '',
+        email: emp.email || '',
+        designation: emp.designation || '',
+      }))
+    );
     setIsActive(d.isActive);
+    setErrorMsg(null);
+    setSuccessMsg(null);
+  };
+
+  const handleAddEmployeeRow = () => {
+    if (employees.length >= 50) return;
+    setEmployees((prev) => [...prev, { name: '', email: '', designation: '' }]);
+  };
+
+  const handleEmployeeFieldChange = (
+    index: number,
+    field: keyof DepartmentEmployee,
+    value: string
+  ) => {
+    setEmployees((prev) =>
+      prev.map((row, idx) => (idx === index ? { ...row, [field]: value } : row))
+    );
+  };
+
+  const handleRemoveEmployeeRow = (index: number) => {
+    setEmployees((prev) => prev.filter((_, idx) => idx !== index));
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!user) return;
     setErrorMsg(null);
+    setSuccessMsg(null);
+
+    if (headEmail.trim() && !isValidEmail(headEmail)) {
+      setErrorMsg('Please enter a valid Department Head email address.');
+      return;
+    }
+
+    const nonEmptyEmployees: DepartmentEmployee[] = [];
+    for (let i = 0; i < employees.length; i++) {
+      const row = employees[i];
+      const empName = row.name.trim();
+      const empEmail = row.email.trim();
+      const empDesig = row.designation.trim();
+      if (!empName && !empEmail && !empDesig) continue;
+      if (!empName) {
+        setErrorMsg(`Please enter a full name for department employee #${i + 1} or remove the row.`);
+        return;
+      }
+      if (empEmail && !isValidEmail(empEmail)) {
+        setErrorMsg(`Please enter a valid email address for "${empName}".`);
+        return;
+      }
+      nonEmptyEmployees.push({
+        name: empName,
+        email: empEmail.toLowerCase(),
+        designation: empDesig,
+      });
+    }
+
     setSaving(true);
     try {
       const actor = {
@@ -933,8 +1104,12 @@ export function DepartmentManagementView() {
           description,
           headName,
           headEmail,
+          employees: nonEmptyEmployees,
           isActive,
         });
+        setSuccessMsg(
+          `Updated "${name.trim()}" with ${nonEmptyEmployees.length} employee record(s) synced across User Management & KPI Configuration.`
+        );
       } else {
         await createDepartment(actor, {
           name,
@@ -942,8 +1117,12 @@ export function DepartmentManagementView() {
           description,
           headName,
           headEmail,
+          employees: nonEmptyEmployees,
           isActive,
         });
+        setSuccessMsg(
+          `Created department "${name.trim()}" (${nonEmptyEmployees.length} employee record(s) added).`
+        );
       }
       resetForm();
     } catch (err) {
@@ -974,13 +1153,18 @@ export function DepartmentManagementView() {
           Department Management
         </h1>
         <p className="text-sm text-slate-500 mt-1">
-          Create, rename, edit, deactivate, or delete corporate department workspaces
+          Create, edit, or organize corporate departments, department heads, and employee rosters synced across KPI workflows
         </p>
       </div>
 
       {errorMsg && (
         <div className="p-4 rounded-xl bg-rose-500/15 border border-rose-500/35 text-xs font-medium text-rose-800">
           {errorMsg}
+        </div>
+      )}
+      {successMsg && (
+        <div className="p-4 rounded-xl bg-emerald-500/15 border border-emerald-500/35 text-xs font-medium text-emerald-800">
+          {successMsg}
         </div>
       )}
 
@@ -1073,6 +1257,83 @@ export function DepartmentManagementView() {
             </div>
           </div>
 
+          {/* Other Employees in Department (Optional) */}
+          <div className="pt-3 border-t border-slate-300/80 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <span className="block text-xs font-semibold text-slate-800">
+                  Other Employees in Department (Optional)
+                </span>
+                <span className="block text-[11px] text-slate-500 mt-0.5">
+                  Synced with User Management &amp; KPI Configuration
+                </span>
+              </div>
+              <button
+                type="button"
+                disabled={employees.length >= 50}
+                onClick={handleAddEmployeeRow}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#E2E8F1] hover:bg-slate-300/70 border border-slate-300 text-xs font-semibold text-slate-800 transition-colors cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-50"
+              >
+                <Plus className="w-3.5 h-3.5 text-amber-700" />
+                Add Employee
+              </button>
+            </div>
+
+            {employees.length === 0 ? (
+              <div className="p-3 rounded-lg bg-[#E2E8F1]/60 border border-dashed border-slate-300 text-[11px] text-slate-600 text-center">
+                No additional employees entered. Click &ldquo;Add Employee&rdquo; if this department has other staff members.
+              </div>
+            ) : (
+              <div className="max-h-72 overflow-y-auto space-y-2 pr-0.5">
+                {employees.map((emp, idx) => (
+                  <div
+                    key={idx}
+                    className="p-2.5 rounded-lg bg-[#E2E8F1] border border-slate-300/80 space-y-2"
+                  >
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="text"
+                        maxLength={100}
+                        value={emp.name}
+                        onChange={(e) => handleEmployeeFieldChange(idx, 'name', e.target.value)}
+                        placeholder={`Employee #${idx + 1} Full Name *`}
+                        className="flex-1 bg-[#F5F7FA] border border-slate-300 rounded-md px-2.5 py-1.5 text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-amber-500"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveEmployeeRow(idx)}
+                        title="Remove employee"
+                        className="p-1.5 rounded-md text-slate-500 hover:text-rose-700 hover:bg-rose-500/15 cursor-pointer shrink-0"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <input
+                        type="email"
+                        maxLength={120}
+                        value={emp.email}
+                        onChange={(e) => handleEmployeeFieldChange(idx, 'email', e.target.value)}
+                        placeholder="Email (optional)"
+                        className="w-full bg-[#F5F7FA] border border-slate-300 rounded-md px-2.5 py-1.5 text-[11px] text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-amber-500"
+                      />
+                      <input
+                        type="text"
+                        maxLength={100}
+                        value={emp.designation}
+                        onChange={(e) =>
+                          handleEmployeeFieldChange(idx, 'designation', e.target.value)
+                        }
+                        placeholder="Role / Title (optional)"
+                        className="w-full bg-[#F5F7FA] border border-slate-300 rounded-md px-2.5 py-1.5 text-[11px] text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-amber-500"
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
           <label className="flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
             <input
               type="checkbox"
@@ -1105,56 +1366,71 @@ export function DepartmentManagementView() {
                 <tr className="border-b border-slate-300/80 text-[11px] font-semibold text-slate-600 bg-[#E2E8F1]">
                   <th className="py-3 px-4">Code</th>
                   <th className="py-3 px-4">Department Name</th>
-                  <th className="py-3 px-4">Head</th>
+                  <th className="py-3 px-4">Head &amp; Employees</th>
                   <th className="py-3 px-4">Status</th>
                   <th className="py-3 px-4 text-right">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200/80 text-xs">
-                {departments.map((d) => (
-                  <tr key={d.id} className="hover:bg-[#E5EBF3] transition-colors">
-                    <td className="py-3.5 px-4 font-mono-tabular font-bold text-indigo-700">
-                      {d.code}
-                    </td>
-                    <td className="py-3.5 px-4">
-                      <div className="font-semibold text-slate-900">{d.name}</div>
-                      <div className="text-slate-500 truncate max-w-[280px]">{d.description}</div>
-                    </td>
-                    <td className="py-3.5 px-4 text-slate-700">
-                      <div>{d.headName || '—'}</div>
-                      <div className="text-slate-500">{d.headEmail}</div>
-                    </td>
-                    <td className="py-3.5 px-4">
-                      <span
-                        className={`inline-block px-2 py-0.5 rounded border text-[11px] font-semibold ${
-                          d.isActive
-                            ? 'text-emerald-800 bg-emerald-500/15 border-emerald-500/35'
-                            : 'text-rose-800 bg-rose-500/15 border-rose-500/35'
-                        }`}
-                      >
-                        {d.isActive ? 'Active' : 'Inactive'}
-                      </span>
-                    </td>
-                    <td className="py-3.5 px-4 text-right whitespace-nowrap">
-                      <div className="inline-flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => handleEdit(d)}
-                          className="p-1.5 rounded-md text-slate-500 hover:text-amber-700 hover:bg-amber-500/15 cursor-pointer"
+                {departments.map((d) => {
+                  const deptEmps = d.employees || [];
+                  return (
+                    <tr key={d.id} className="hover:bg-[#E5EBF3] transition-colors">
+                      <td className="py-3.5 px-4 font-mono-tabular font-bold text-indigo-700 align-top">
+                        {d.code}
+                      </td>
+                      <td className="py-3.5 px-4 align-top">
+                        <div className="font-semibold text-slate-900">{d.name}</div>
+                        <div className="text-slate-500 truncate max-w-[260px]">{d.description}</div>
+                      </td>
+                      <td className="py-3.5 px-4 text-slate-700 align-top max-w-[280px]">
+                        <div className="font-medium text-slate-900">{d.headName || '—'}</div>
+                        {d.headEmail && <div className="text-slate-500">{d.headEmail}</div>}
+                        {deptEmps.length > 0 && (
+                          <div className="mt-1.5 pt-1.5 border-t border-slate-200/80 text-[11px] text-slate-600 leading-relaxed">
+                            <span className="font-semibold text-slate-800">
+                              Team ({deptEmps.length}):
+                            </span>{' '}
+                            {deptEmps
+                              .map((e) =>
+                                e.designation ? `${e.name} (${e.designation})` : e.name
+                              )
+                              .join(' · ')}
+                          </div>
+                        )}
+                      </td>
+                      <td className="py-3.5 px-4 align-top">
+                        <span
+                          className={`inline-block px-2 py-0.5 rounded border text-[11px] font-semibold ${
+                            d.isActive
+                              ? 'text-emerald-800 bg-emerald-500/15 border-emerald-500/35'
+                              : 'text-rose-800 bg-rose-500/15 border-rose-500/35'
+                          }`}
                         >
-                          <Pencil className="w-4 h-4" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setDeptToDelete(d)}
-                          className="p-1.5 rounded-md text-slate-500 hover:text-rose-700 hover:bg-rose-500/15 cursor-pointer"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
+                          {d.isActive ? 'Active' : 'Inactive'}
+                        </span>
+                      </td>
+                      <td className="py-3.5 px-4 text-right whitespace-nowrap align-top">
+                        <div className="inline-flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => handleEdit(d)}
+                            className="p-1.5 rounded-md text-slate-500 hover:text-amber-700 hover:bg-amber-500/15 cursor-pointer"
+                          >
+                            <Pencil className="w-4 h-4" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setDeptToDelete(d)}
+                            className="p-1.5 rounded-md text-slate-500 hover:text-rose-700 hover:bg-rose-500/15 cursor-pointer"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
                 {departments.length === 0 && (
                   <tr>
                     <td colSpan={5} className="py-8 text-center text-slate-500">

@@ -5,7 +5,7 @@ import {
   signOut,
   type User,
 } from 'firebase/auth';
-import { doc, getDoc, serverTimestamp, setDoc } from 'firebase/firestore';
+import { doc, getDoc, onSnapshot, serverTimestamp, setDoc, type Unsubscribe } from 'firebase/firestore';
 import { auth, db, googleProvider } from '../lib/firebase';
 import { BOOTSTRAPPED_ADMIN_EMAIL, safeEmailKey } from '../lib/kpiMath';
 import { upsertUserProfile } from '../lib/firestoreService';
@@ -104,36 +104,109 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       return;
     }
 
-    // Not approved in Admin Portal
     setPermission(null);
     setUnauthorizedEmail(email);
   };
 
   useEffect(() => {
-    const unsub = onAuthStateChanged(auth, async (firebaseUser) => {
-      setAuthLoading(true);
-      setAuthError(null);
-      try {
-        if (!firebaseUser) {
-          setUser(null);
-          setPermission(null);
-          setUnauthorizedEmail(null);
-        } else {
-          setUser(firebaseUser);
-          await loadPermissionForUser(firebaseUser);
-        }
-      } catch (err) {
-        console.error('Auth verification error:', err);
-        setAuthError(
-          err instanceof Error ? err.message : 'Unable to verify account authorization.'
-        );
-        setPermission(null);
-      } finally {
-        setAuthLoading(false);
+    let unsubPerm: Unsubscribe | null = null;
+    let profileUpsertedForUid: string | null = null;
+    let bootstrapAttemptedForUid: string | null = null;
+
+    const unsubAuth = onAuthStateChanged(auth, (firebaseUser) => {
+      if (unsubPerm) {
+        unsubPerm();
+        unsubPerm = null;
       }
+      setAuthError(null);
+
+      if (!firebaseUser) {
+        profileUpsertedForUid = null;
+        bootstrapAttemptedForUid = null;
+        setUser(null);
+        setPermission(null);
+        setUnauthorizedEmail(null);
+        setAuthLoading(false);
+        return;
+      }
+
+      setUser(firebaseUser);
+      const email = (firebaseUser.email || '').trim().toLowerCase();
+      if (!email || !firebaseUser.emailVerified) {
+        setPermission(null);
+        setUnauthorizedEmail(email || 'Unverified Account');
+        setAuthLoading(false);
+        return;
+      }
+
+      setAuthLoading(true);
+      const emailKey = safeEmailKey(email);
+      const permRef = doc(db, 'user_permissions', emailKey);
+
+      unsubPerm = onSnapshot(
+        permRef,
+        async (snap) => {
+          try {
+            if (snap.exists()) {
+              const data = snap.data() as Omit<UserPermission, 'id'>;
+              if (!data.isActive) {
+                setPermission(null);
+                setUnauthorizedEmail(email);
+              } else {
+                setPermission({ id: snap.id, ...data });
+                setUnauthorizedEmail(null);
+                if (profileUpsertedForUid !== firebaseUser.uid) {
+                  profileUpsertedForUid = firebaseUser.uid;
+                  upsertUserProfile(firebaseUser).catch((err) =>
+                    console.warn('Non-fatal user profile sync error:', err)
+                  );
+                }
+              }
+            } else if (
+              email === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase() &&
+              bootstrapAttemptedForUid !== firebaseUser.uid
+            ) {
+              bootstrapAttemptedForUid = firebaseUser.uid;
+              await setDoc(permRef, {
+                email,
+                displayName: firebaseUser.displayName || 'Super Administrator',
+                role: 'super_admin',
+                departmentIds: [],
+                isActive: true,
+                notes: 'Bootstrapped Super Administrator',
+                createdBy: firebaseUser.uid,
+                createdAt: serverTimestamp(),
+                updatedAt: serverTimestamp(),
+              });
+            } else {
+              setPermission(null);
+              setUnauthorizedEmail(email);
+            }
+          } catch (err) {
+            console.error('Auth verification error:', err);
+            setAuthError(
+              err instanceof Error ? err.message : 'Unable to verify account authorization.'
+            );
+            setPermission(null);
+          } finally {
+            setAuthLoading(false);
+          }
+        },
+        (err) => {
+          console.error('Permission listener error:', err);
+          setAuthError(
+            err instanceof Error ? err.message : 'Unable to verify account authorization.'
+          );
+          setPermission(null);
+          setAuthLoading(false);
+        }
+      );
     });
 
-    return () => unsub();
+    return () => {
+      if (unsubPerm) unsubPerm();
+      unsubAuth();
+    };
   }, []);
 
   const signInWithGoogle = async () => {

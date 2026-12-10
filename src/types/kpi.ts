@@ -43,6 +43,12 @@ export type NavSection =
   | 'activity_logs'
   | 'system_settings';
 
+export interface DepartmentEmployee {
+  name: string;
+  email: string;
+  designation: string;
+}
+
 export interface Department {
   id: string;
   name: string;
@@ -50,6 +56,7 @@ export interface Department {
   description: string;
   headName: string;
   headEmail: string;
+  employees?: DepartmentEmployee[];
   isActive: boolean;
   createdBy: string;
   createdAt: any;

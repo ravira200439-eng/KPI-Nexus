@@ -23,6 +23,7 @@ import {
 } from './kpiMath';
 import type {
   CalculationMethod,
+  DepartmentEmployee,
   MeasurementType,
   NotificationType,
   ReportingPeriodType,
@@ -230,6 +231,26 @@ export async function removeUserPermission(actor: ActorContext, emailKey: string
   }
 }
 
+export function sanitizeDepartmentEmployees(raw?: DepartmentEmployee[]): DepartmentEmployee[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const cleaned: DepartmentEmployee[] = [];
+  for (const item of raw) {
+    const name = clampStr(item?.name || '', 100);
+    if (!name) continue;
+    const key = name.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    cleaned.push({
+      name,
+      email: clampStr((item?.email || '').toLowerCase(), 120),
+      designation: clampStr(item?.designation || '', 100),
+    });
+    if (cleaned.length >= 50) break;
+  }
+  return cleaned;
+}
+
 export async function createDepartment(
   actor: ActorContext,
   input: {
@@ -238,6 +259,7 @@ export async function createDepartment(
     description: string;
     headName: string;
     headEmail: string;
+    employees?: DepartmentEmployee[];
     isActive: boolean;
   }
 ): Promise<string> {
@@ -250,6 +272,7 @@ export async function createDepartment(
   if (cleanCode.length < 2) {
     throw new Error('Department code must be at least 2 characters.');
   }
+  const cleanEmployees = sanitizeDepartmentEmployees(input.employees);
 
   try {
     await setDoc(newRef, {
@@ -259,6 +282,7 @@ export async function createDepartment(
       description: clampStr(input.description, 500),
       headName: clampStr(input.headName, 120),
       headEmail: clampStr(input.headEmail.toLowerCase(), 120),
+      employees: cleanEmployees,
       isActive: input.isActive,
       createdBy: clampStr(actor.uid, 128),
       createdAt: serverTimestamp(),
@@ -271,7 +295,9 @@ export async function createDepartment(
       action: 'Created Department',
       targetCollection: 'departments',
       targetId: newRef.id,
-      details: `Created department ${input.name} (${cleanCode})`,
+      details: `Created department ${input.name} (${cleanCode})${
+        cleanEmployees.length > 0 ? ` with ${cleanEmployees.length} employee(s)` : ''
+      }`,
     });
 
     return newRef.id;
@@ -289,6 +315,7 @@ export async function updateDepartment(
     description: string;
     headName: string;
     headEmail: string;
+    employees?: DepartmentEmployee[];
     isActive: boolean;
   }
 ): Promise<void> {
@@ -297,6 +324,7 @@ export async function updateDepartment(
     .toUpperCase()
     .replace(/[^A-Z0-9_\-]/g, '_')
     .slice(0, 20);
+  const cleanEmployees = sanitizeDepartmentEmployees(input.employees);
   try {
     await updateDoc(doc(db, 'departments', departmentId), {
       name: clampStr(input.name, 120),
@@ -304,6 +332,7 @@ export async function updateDepartment(
       description: clampStr(input.description, 500),
       headName: clampStr(input.headName, 120),
       headEmail: clampStr(input.headEmail.toLowerCase(), 120),
+      employees: cleanEmployees,
       isActive: input.isActive,
       updatedAt: serverTimestamp(),
     });
@@ -314,7 +343,7 @@ export async function updateDepartment(
       action: 'Updated Department',
       targetCollection: 'departments',
       targetId: departmentId,
-      details: `Updated department ${input.name} (${input.isActive ? 'Active' : 'Inactive'})`,
+      details: `Updated department ${input.name} (${input.isActive ? 'Active' : 'Inactive'}, ${cleanEmployees.length} employee(s))`,
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `departments/${departmentId}`);
@@ -978,6 +1007,7 @@ export async function initializeDefaultCompanyFramework(actor: ActorContext): Pr
         description: d.description,
         headName: '',
         headEmail: '',
+        employees: [],
         isActive: true,
         createdBy: actor.uid,
         createdAt: serverTimestamp(),

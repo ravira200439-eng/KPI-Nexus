@@ -449,6 +449,18 @@ export function DepartmentsView({ onNavigate, onQuickCreateForDept }: Department
                   {activeDept.headEmail ? ` · ${activeDept.headEmail}` : ''}
                 </p>
               )}
+              {activeDept.employees && activeDept.employees.length > 0 && (
+                <p className="text-xs text-slate-600 pt-0.5 leading-relaxed">
+                  Team Members ({activeDept.employees.length}):{' '}
+                  <span className="text-slate-800 font-medium">
+                    {activeDept.employees
+                      .map((emp) =>
+                        emp.designation ? `${emp.name} (${emp.designation})` : emp.name
+                      )
+                      .join(' · ')}
+                  </span>
+                </p>
+              )}
             </div>
 
             <div className="grid grid-cols-3 gap-6 border-t lg:border-t-0 lg:border-l border-slate-300/80 pt-4 lg:pt-0 lg:pl-8 shrink-0">

@@ -32,7 +32,7 @@ function extractErrorMessage(err: unknown, fallback: string): string {
 // ============================================================================
 export function KpiConfigurationView() {
   const { user } = useAuth();
-  const { departments, categories, definitions } = useData();
+  const { departments, categories, definitions, records } = useData();
 
   // Definition Form
   const [defDeptId, setDefDeptId] = useState(departments[0]?.id || '');
@@ -70,15 +70,43 @@ export function KpiConfigurationView() {
     return definitions.filter((d) => d.departmentId === filterDeptId);
   }, [definitions, filterDeptId]);
 
-  const existingEmployeesInDept = useMemo(() => {
-    const set = new Set<string>();
-    definitions.forEach((d) => {
-      if (d.departmentId === defDeptId && d.isEmployeeSpecific && d.employeeName?.trim()) {
-        set.add(d.employeeName.trim());
+  const selectedDeptObj = useMemo(
+    () => departments.find((d) => d.id === defDeptId) || null,
+    [departments, defDeptId]
+  );
+
+  const deptEmployeeDesignationMap = useMemo(() => {
+    const map = new Map<string, string>();
+    (selectedDeptObj?.employees || []).forEach((emp) => {
+      const name = (emp.name || '').trim();
+      if (name && emp.designation?.trim()) {
+        map.set(name.toLowerCase(), emp.designation.trim());
       }
     });
-    return Array.from(set).sort((a, b) => a.localeCompare(b));
-  }, [definitions, defDeptId]);
+    return map;
+  }, [selectedDeptObj]);
+
+  const existingEmployeesInDept = useMemo(() => {
+    const map = new Map<string, string>();
+    const addName = (raw?: string) => {
+      const trimmed = (raw || '').trim();
+      if (!trimmed) return;
+      const key = trimmed.toLowerCase();
+      if (!map.has(key)) map.set(key, trimmed);
+    };
+    (selectedDeptObj?.employees || []).forEach((emp) => addName(emp.name));
+    definitions.forEach((d) => {
+      if (d.departmentId === defDeptId && d.isEmployeeSpecific) {
+        addName(d.employeeName);
+      }
+    });
+    records.forEach((r) => {
+      if (r.departmentId === defDeptId && r.isEmployeeSpecific) {
+        addName(r.employeeName);
+      }
+    });
+    return Array.from(map.values()).sort((a, b) => a.localeCompare(b));
+  }, [selectedDeptObj, definitions, records, defDeptId]);
 
   const handleAddDefinition = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -346,21 +374,31 @@ export function KpiConfigurationView() {
                   ))}
                 </datalist>
                 {existingEmployeesInDept.length > 0 && (
-                  <div className="flex flex-wrap gap-1.5 pt-1">
-                    {existingEmployeesInDept.map((emp) => (
-                      <button
-                        key={emp}
-                        type="button"
-                        onClick={() => setDefEmployeeName(emp)}
-                        className={`px-2 py-0.5 rounded text-[10px] border transition-colors cursor-pointer ${
-                          defEmployeeName.trim() === emp
-                            ? 'bg-[#FACC15] text-slate-950 border-[#FACC15] font-semibold'
-                            : 'bg-slate-50 text-slate-700 border-slate-200 hover:border-amber-400'
-                        }`}
-                      >
-                        {emp}
-                      </button>
-                    ))}
+                  <div className="space-y-1.5 pt-1">
+                    <span className="block text-[11px] text-slate-500">
+                      Synced department &amp; KPI employees:
+                    </span>
+                    <div className="flex flex-wrap gap-1.5">
+                      {existingEmployeesInDept.map((emp) => {
+                        const desig = deptEmployeeDesignationMap.get(emp.toLowerCase());
+                        return (
+                          <button
+                            key={emp}
+                            type="button"
+                            onClick={() => setDefEmployeeName(emp)}
+                            title={desig ? `${emp} · ${desig}` : emp}
+                            className={`px-2 py-0.5 rounded text-[10px] border transition-colors cursor-pointer ${
+                              defEmployeeName.trim().toLowerCase() === emp.toLowerCase()
+                                ? 'bg-[#FACC15] text-slate-950 border-[#FACC15] font-semibold'
+                                : 'bg-slate-50 text-slate-700 border-slate-200 hover:border-amber-400'
+                            }`}
+                          >
+                            {emp}
+                            {desig ? ` (${desig})` : ''}
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
                 )}
               </div>

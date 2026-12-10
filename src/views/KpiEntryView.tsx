@@ -236,6 +236,7 @@ export function KpiEntryView({
         r.reportingYear === normalizedPeriodKeys.yearInt &&
         r.definitionId
       ) {
+        if (!r.id || r.createdAt == null) return;
         const def = defById.get(r.definitionId);
         if (!def) return;
 
@@ -250,7 +251,7 @@ export function KpiEntryView({
           if (
             !isSuperAdmin &&
             (isDeptEmployeeScoped || (isDeptEmployeeEditor && editableEmployees.length > 0)) &&
-            !editableEmployees.includes(r.employeeName || '')
+            !editableEmployees.includes((r.employeeName || '').trim())
           ) {
             return;
           }
