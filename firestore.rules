@@ -115,11 +115,21 @@ service cloud.firestore {
         && getPerm().editableEmployeeNames.size() > 0;
     }
 
+    function matchesEmployeeNameList(empName) {
+      return empName in getPerm().editableEmployeeNames
+        || empName.trim() in getPerm().editableEmployeeNames
+        || (
+          ('editableEmployeeKeys' in getPerm())
+          && getPerm().editableEmployeeKeys is list
+          && empName.trim().lower() in getPerm().editableEmployeeKeys
+        );
+    }
+
     function matchesAssignedEmployeeSafe(data) {
       return isScopedEmployeePermReady()
         && ('isEmployeeSpecific' in data) && data.isEmployeeSpecific == true
         && ('employeeName' in data) && data.employeeName is string
-        && (data.employeeName in getPerm().editableEmployeeNames);
+        && matchesEmployeeNameList(data.employeeName);
     }
 
     function canViewRecordEmployee(data) {
@@ -139,7 +149,7 @@ service cloud.firestore {
           || (
             ('isEmployeeSpecific' in data) && data.isEmployeeSpecific == true
             && ('employeeName' in data) && data.employeeName is string
-            && data.employeeName in getPerm().editableEmployeeNames
+            && matchesEmployeeNameList(data.employeeName)
           )
         ));
     }
@@ -180,7 +190,7 @@ service cloud.firestore {
 
     function isValidUserPermission(data) {
       return data.keys().hasAll(['email', 'displayName', 'role', 'departmentIds', 'isActive', 'notes', 'createdBy', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['email', 'displayName', 'role', 'departmentIds', 'editableEmployeeNames', 'isActive', 'notes', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['email', 'displayName', 'role', 'departmentIds', 'editableEmployeeNames', 'editableEmployeeKeys', 'isActive', 'notes', 'createdBy', 'createdAt', 'updatedAt'])
         && data.email is string && data.email.size() >= 5 && data.email.size() <= 120
         && data.email.matches('^[a-zA-Z0-9._+\\-]+@[a-zA-Z0-9.\\-]+\\.[a-zA-Z]{2,}$')
         && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
@@ -191,6 +201,11 @@ service cloud.firestore {
           data.editableEmployeeNames is list
           && data.editableEmployeeNames.size() <= 50
           && (data.editableEmployeeNames.size() == 0 || (data.editableEmployeeNames[0] is string && data.editableEmployeeNames[0].size() <= 100))
+        ))
+        && (!('editableEmployeeKeys' in data) || (
+          data.editableEmployeeKeys is list
+          && data.editableEmployeeKeys.size() <= 50
+          && (data.editableEmployeeKeys.size() == 0 || (data.editableEmployeeKeys[0] is string && data.editableEmployeeKeys[0].size() <= 100))
         ))
         && (data.role != 'dept_employee_scoped' || (
           data.departmentIds.size() >= 1
@@ -379,7 +394,7 @@ service cloud.firestore {
         && incoming().createdBy == existing().createdBy
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'departmentIds', 'editableEmployeeNames', 'isActive', 'notes', 'updatedAt']);
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'departmentIds', 'editableEmployeeNames', 'editableEmployeeKeys', 'isActive', 'notes', 'updatedAt']);
       allow delete: if isSuperAdmin() && isValidId(emailKey);
     }
 

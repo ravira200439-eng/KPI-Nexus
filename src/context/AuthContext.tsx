@@ -40,8 +40,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [authError, setAuthError] = useState<string | null>(null);
   const [unauthorizedEmail, setUnauthorizedEmail] = useState<string | null>(null);
 
+  const resolveUserEmail = (currentUser: User): string => {
+    const direct = (currentUser.email || '').trim().toLowerCase();
+    if (direct) return direct;
+    const providerEmail = (
+      currentUser.providerData?.find((p) => p?.email)?.email || ''
+    )
+      .trim()
+      .toLowerCase();
+    return providerEmail;
+  };
+
   const loadPermissionForUser = async (currentUser: User) => {
-    const email = (currentUser.email || '').trim().toLowerCase();
+    const email = resolveUserEmail(currentUser);
     if (!email || !currentUser.emailVerified) {
       setPermission(null);
       setUnauthorizedEmail(email || 'Unverified Account');
@@ -131,7 +142,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
 
       setUser(firebaseUser);
-      const email = (firebaseUser.email || '').trim().toLowerCase();
+      const email = resolveUserEmail(firebaseUser);
       if (!email || !firebaseUser.emailVerified) {
         setPermission(null);
         setUnauthorizedEmail(email || 'Unverified Account');

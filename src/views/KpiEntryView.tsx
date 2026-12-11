@@ -54,7 +54,7 @@ export function KpiEntryView({
 
   const editableDepartments = useMemo(() => {
     if (isSuperAdmin) return activeDepartments;
-    const ids = permission?.departmentIds || [];
+    const ids = (permission?.departmentIds || []).map((id) => id.trim()).filter(Boolean);
     return activeDepartments.filter((d) => ids.includes(d.id));
   }, [activeDepartments, isSuperAdmin, permission]);
 
@@ -118,7 +118,10 @@ export function KpiEntryView({
   }, [editingRecord, preselectedDepartmentId]);
 
   useEffect(() => {
-    if (!departmentId && editableDepartments.length > 0) {
+    if (
+      editableDepartments.length > 0 &&
+      (!departmentId || !editableDepartments.some((d) => d.id === departmentId))
+    ) {
       setDepartmentId(editableDepartments[0].id);
     }
   }, [departmentId, editableDepartments]);
@@ -237,6 +240,7 @@ export function KpiEntryView({
         r.definitionId
       ) {
         if (!r.id || r.createdAt == null) return;
+        if (!r.departmentName || r.departmentName.trim().length < 2) return;
         const def = defById.get(r.definitionId);
         if (!def) return;
 
@@ -251,7 +255,7 @@ export function KpiEntryView({
           if (
             !isSuperAdmin &&
             (isDeptEmployeeScoped || (isDeptEmployeeEditor && editableEmployees.length > 0)) &&
-            !editableEmployees.includes((r.employeeName || '').trim())
+            !editableEmployeesLowerMap.has(recEmp)
           ) {
             return;
           }
@@ -273,6 +277,7 @@ export function KpiEntryView({
     isDeptEmployeeScoped,
     isDeptEmployeeEditor,
     editableEmployees,
+    editableEmployeesLowerMap,
   ]);
 
   // Sync form inputs without overwriting in-flight edits or user-modified fields
@@ -363,21 +368,52 @@ export function KpiEntryView({
       const entry = formDataMap[def.id];
       const rawPct = entry?.pct ?? '100';
       const pctNum = rawPct.trim() === '' ? Number.NaN : Number(rawPct);
-      if (Number.isNaN(pctNum) || pctNum < 0) {
+      if (!Number.isFinite(pctNum) || pctNum < 0 || pctNum > 1000) {
         setErrorMsg(
           `Invalid percentage for KPI "${def.title}"${
             def.isEmployeeSpecific && def.employeeName ? ` (${def.employeeName})` : ''
-          }.`
+          }. Please enter a value between 0 and 1000.`
         );
         return;
       }
     }
 
     const deptObj = editableDepartments.find((d) => d.id === departmentId);
+    if (!deptObj) {
+      setErrorMsg('You do not have edit permission for the selected department.');
+      return;
+    }
+    if (
+      !Number.isInteger(normalizedPeriodKeys.yearInt) ||
+      normalizedPeriodKeys.yearInt < 2000 ||
+      normalizedPeriodKeys.yearInt > 2100
+    ) {
+      setErrorMsg('Please enter a valid reporting year between 2000 and 2100.');
+      return;
+    }
+
+    const actorEmail = (
+      user.email ||
+      user.providerData?.find((p) => p?.email)?.email ||
+      permission?.email ||
+      ''
+    )
+      .trim()
+      .toLowerCase();
+
+    if (!user.uid || !actorEmail) {
+      setErrorMsg('Unable to verify your signed-in account email. Please sign out and sign in again.');
+      return;
+    }
+
     const actor = {
       uid: user.uid,
-      email: user.email || '',
-      displayName: user.displayName || user.email || 'User',
+      email: actorEmail,
+      displayName:
+        (user.displayName || '').trim() ||
+        (permission?.displayName || '').trim() ||
+        actorEmail ||
+        'Authorized User',
     };
 
     if (finishTimerRef.current !== null) {
@@ -409,14 +445,19 @@ export function KpiEntryView({
           }
         }
 
+        const safeTitle =
+          (def.title || '').trim().length >= 2 ? def.title.trim() : 'Department KPI';
+        const safeDeptName =
+          (deptObj.name || '').trim().length >= 2 ? deptObj.name.trim() : 'Department';
+
         const payload = {
           departmentId,
-          departmentName: deptObj?.name || 'Department',
+          departmentName: safeDeptName,
           definitionId: def.id,
-          kpiTitle: def.title,
-          kpiDescription: def.description || def.title,
-          categoryId: def.categoryId || 'general',
-          categoryName: def.categoryName || 'General',
+          kpiTitle: safeTitle,
+          kpiDescription: (def.description || '').trim() || safeTitle,
+          categoryId: (def.categoryId || '').trim() || 'general',
+          categoryName: (def.categoryName || '').trim() || 'General',
           reportingPeriod,
           reportingMonth: normalizedPeriodKeys.monthInt,
           reportingQuarter: normalizedPeriodKeys.quarterInt,
@@ -731,6 +772,7 @@ export function KpiEntryView({
               const numVal = Number(currentPct);
               const status = classifyKpiStatus(Number.isNaN(numVal) ? 0 : numVal, settings);
               const stPalette = getStatusColor(status);
+              const existingRec = existingRecordsByDefId.get(def.id);
 
               return (
                 <div key={def.id} className="p-6 flex flex-col md:flex-row md:items-center justify-between gap-6 hover:bg-[#E5EBF3] transition-colors">
@@ -749,6 +791,14 @@ export function KpiEntryView({
                     <p className="text-xs text-slate-600 leading-relaxed">
                       {def.description || 'Standard departmental performance target.'}
                     </p>
+                    {existingRec && (
+                      <p className="text-[11px] text-slate-500">
+                        Saved by{' '}
+                        <span className="font-medium text-slate-700">
+                          {existingRec.submittedByName || existingRec.submittedByEmail}
+                        </span>
+                      </p>
+                    )}
                   </div>
 
                   <div className="flex items-center gap-4 shrink-0">

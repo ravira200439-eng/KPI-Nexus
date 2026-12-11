@@ -136,6 +136,11 @@ export function KpiConfigurationView() {
 
     const deptObj = departments.find((d) => d.id === defDeptId);
     const catObj = categories.find((c) => c.id === defCatId);
+    const trimmedEmp = defEmployeeName.trim();
+    const canonicalEmp =
+      existingEmployeesInDept.find((emp) => emp.toLowerCase() === trimmedEmp.toLowerCase()) ||
+      trimmedEmp;
+
     setSaving(true);
     try {
       await createKpiDefinition(actor, {
@@ -151,14 +156,12 @@ export function KpiConfigurationView() {
         calculationMethod: defMethod,
         defaultPeriodType: defPeriod,
         isEmployeeSpecific,
-        employeeName: isEmployeeSpecific ? defEmployeeName.trim() : '',
+        employeeName: isEmployeeSpecific ? canonicalEmp : '',
         isActive: true,
       });
       setSuccessMsg(
         `Saved KPI target "${defTitle.trim()}" for ${deptObj?.name || 'Department'}${
-          isEmployeeSpecific && defEmployeeName.trim()
-            ? ` (Employee: ${defEmployeeName.trim()})`
-            : ''
+          isEmployeeSpecific && canonicalEmp ? ` (Employee: ${canonicalEmp})` : ''
         }.`
       );
       setDefTitle('');

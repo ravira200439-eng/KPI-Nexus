@@ -155,7 +155,9 @@ export async function upsertUserPermission(
   const cleanDepts =
     input.role === 'super_admin' || input.role === 'mgmt_viewer'
       ? []
-      : input.departmentIds.slice(0, 50);
+      : Array.from(
+          new Set(input.departmentIds.map((id) => sanitizeId(id)).filter(Boolean))
+        ).slice(0, 50);
 
   const cleanEmployees =
     input.role === 'dept_employee_editor' || input.role === 'dept_employee_scoped'
@@ -167,6 +169,10 @@ export async function upsertUserPermission(
           )
         ).slice(0, 50)
       : [];
+
+  const cleanEmployeeKeys = Array.from(
+    new Set(cleanEmployees.map((n) => n.trim().toLowerCase()).filter(Boolean))
+  ).slice(0, 50);
 
   if (input.role === 'dept_employee_scoped' && (cleanDepts.length === 0 || cleanEmployees.length === 0)) {
     throw new Error('Please assign at least one department and one employee for Employee KPI View & Edit access.');
@@ -181,6 +187,7 @@ export async function upsertUserPermission(
         role: input.role,
         departmentIds: cleanDepts,
         editableEmployeeNames: cleanEmployees,
+        editableEmployeeKeys: cleanEmployeeKeys,
         isActive: input.isActive,
         notes: clampStr(input.notes, 300),
         createdBy: clampStr(actor.uid, 128),
@@ -193,6 +200,7 @@ export async function upsertUserPermission(
         role: input.role,
         departmentIds: cleanDepts,
         editableEmployeeNames: cleanEmployees,
+        editableEmployeeKeys: cleanEmployeeKeys,
         isActive: input.isActive,
         notes: clampStr(input.notes, 300),
         updatedAt: serverTimestamp(),

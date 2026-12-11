@@ -70,6 +70,7 @@ export interface UserPermission {
   role: UserRole;
   departmentIds: string[];
   editableEmployeeNames?: string[];
+  editableEmployeeKeys?: string[];
   isActive: boolean;
   notes: string;
   createdBy: string;

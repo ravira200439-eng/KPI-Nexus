@@ -29,6 +29,7 @@
         "role": { "type": "string", "enum": ["super_admin", "dept_editor", "dept_employee_editor", "dept_employee_scoped", "dept_viewer", "mgmt_viewer"] },
         "departmentIds": { "type": "array" },
         "editableEmployeeNames": { "type": "array" },
+        "editableEmployeeKeys": { "type": "array" },
         "isActive": { "type": "boolean" },
         "notes": { "type": "string", "maxLength": 300 },
         "createdBy": { "type": "string", "maxLength": 128 },
